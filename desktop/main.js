@@ -4,7 +4,7 @@
 
 import {
   app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, Notification,
-  powerSaveBlocker, powerMonitor, safeStorage, shell, clipboard, session,
+  powerSaveBlocker, safeStorage, shell, clipboard, session,
 } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -112,7 +112,11 @@ async function main() {
 
   pad.events.on('change', pushState);
   pad.events.on('sessions', () => { pushState(); updateSleepBlocker(); });
-  pad.events.on('tunnel', () => { pushState(); updateTray(); });
+  pad.events.on('tunnel', ({ state }) => {
+    if (state === 'running' || state === 'stopped') recentLogs.length = 0; // old errors do not belong next to a working tunnel
+    pushState();
+    updateTray();
+  });
   pad.events.on('device', ({ name, ip, mfa }) => {
     toast('새 기기가 로그인했습니다', `${name} · ${ip}${mfa ? ' · 인터넷(2단계 인증)' : ''}\n모르는 기기라면 PadCoding 창에서 해제하세요.`);
     pushState();
@@ -129,7 +133,6 @@ async function main() {
   });
 
   registerIpc();
-  powerMonitor.on('shutdown', () => { quitting = true; });
   if (settings.internet) {
     if (tokenLost) toast('인터넷 접속을 켜지 못했습니다', '저장된 고정 주소 토큰을 읽을 수 없습니다. 인터넷 접속 탭에서 토큰을 다시 입력하세요.');
     else pad.tunnel.start();
@@ -243,6 +246,7 @@ function setInternet(on) {
   }
   settings.internet = on;
   saveSettings();
+  recentLogs.length = 0;
   if (on) pad.tunnel.start(); else pad.tunnel.stop();
   lastTray = ''; // Electron already flipped the menu's checkbox; rebuild it so it shows the real state
   updateTray();
@@ -382,6 +386,7 @@ function registerIpc() {
     }
     settings.publicUrl = url;
     saveSettings();
+    recentLogs.length = 0;
     pad.tunnel.configure({ namedToken: readNamedToken(), publicUrl: settings.publicUrl });
     // The switch was on but the tunnel could not start (token unreadable): the new settings may fix that.
     if (settings.internet && !tokenLost && !pad.tunnel.active) pad.tunnel.start();

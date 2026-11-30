@@ -32,17 +32,20 @@ function safeEqual(a, b) {
 /** Counting key for a client address: IPv6 clients can switch addresses freely inside their /64. */
 export function rateKey(ip = '') {
   ip = String(ip).trim().replace(/%.*$/, '');
-  const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
-  if (mapped) return mapped[1];
   if (!ip.includes(':')) return ip;
-  // An IPv4 tail (64:ff9b::1.2.3.4) is just the last 32 bits: write it as two hex groups first.
+  // An IPv4 tail (::ffff:1.2.3.4, 64:ff9b::1.2.3.4) is just the last 32 bits: write it as two hex groups first.
   ip = ip.replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_m, a, b, c, d) =>
     ((a << 8) | b).toString(16) + ':' + ((c << 8) | d).toString(16));
   const [head, tail] = ip.split('::');
   const a = head ? head.split(':') : [];
   const b = tail === undefined ? [] : tail ? tail.split(':') : [];
-  const groups = [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b];
-  return groups.slice(0, 4).map((g) => g.padStart(4, '0').toLowerCase()).join(':') + '::/64';
+  const groups = [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b].map((g) => parseInt(g, 16) || 0);
+  // IPv4-mapped (::ffff:a.b.c.d) and NAT64 (64:ff9b::a.b.c.d) addresses are single IPv4 clients.
+  const low = groups.slice(0, 6);
+  const v4 = `${groups[6] >> 8}.${groups[6] & 255}.${groups[7] >> 8}.${groups[7] & 255}`;
+  if (low.every((g, i) => g === (i === 5 ? 0xffff : 0))) return v4;
+  if (low[0] === 0x64 && low[1] === 0xff9b && low.slice(2).every((g) => g === 0)) return v4;
+  return groups.slice(0, 4).map((g) => g.toString(16).padStart(4, '0')).join(':') + '::/64';
 }
 
 export class Auth extends EventEmitter {

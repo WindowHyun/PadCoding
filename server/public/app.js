@@ -309,8 +309,19 @@ function fixGlyphs(s) {
 
 function setStatus(cls) { $('#term-status').className = `dot ${cls}`; }
 
+// The server accepts messages up to 256 KB, so a big paste goes out in pieces (never splitting a surrogate pair).
 function sendRaw(data) {
-  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'i', d: data }));
+  if (!ws || ws.readyState !== 1) return;
+  const MAX = 32 * 1024;
+  for (let i = 0; i < data.length;) {
+    let end = Math.min(data.length, i + MAX);
+    if (end < data.length) {
+      const c = data.charCodeAt(end - 1);
+      if (c >= 0xd800 && c <= 0xdbff) end--; // high surrogate at the cut: keep it with its pair
+    }
+    ws.send(JSON.stringify({ t: 'i', d: data.slice(i, end) }));
+    i = end;
+  }
 }
 
 function sendSize() {
