@@ -178,7 +178,7 @@ export class Auth extends EventEmitter {
   /** An open connection keeps its device "in use", so an attached tablet is never expired mid-session. */
   keepAlive(id) {
     const d = this.devices.find((x) => x.id === id);
-    if (!d || Date.now() - d.lastSeen < 60 * 1000) return;
+    if (!d || Date.now() - d.lastSeen < 10 * 60 * 1000) return; // far below the idle limit, so a rare write is enough
     d.lastSeen = Date.now();
     this.#save('devices.json', this.devices);
   }

@@ -60,7 +60,7 @@ process.on('unhandledRejection', (e) => console.error(`[오류] 처리되지 않
 let announced = false;
 let announcedUrl = null;
 pad.events.on('tunnel', async ({ state, url }) => {
-  if (state === 'stopped' || state === 'error') { announced = false; announcedUrl = null; } // announce again when it comes back
+  if (state === 'stopped') { announced = false; announcedUrl = null; } // switched off and on again: announce again
   if (state === 'starting') console.log('Cloudflare 터널을 여는 중...');
   if (state === 'missing') {
     console.error('\n[터널] cloudflared를 찾을 수 없습니다. 설치 후 다시 실행하세요:');

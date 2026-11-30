@@ -5,7 +5,6 @@
 // Events: 'state' (stopped|starting|running|error|missing), 'url' (public base URL), 'log' (line)
 
 import fs from 'node:fs';
-import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 
@@ -92,7 +91,6 @@ export class Tunnel extends EventEmitter {
     this.wanted = true;
     if (this.proc) return;
     clearTimeout(this.retryTimer);
-    this.cleanLeftover();
     this.#spawn();
   }
 
@@ -101,7 +99,6 @@ export class Tunnel extends EventEmitter {
     if (!this.pidFile || this.cleaned) return;
     this.cleaned = true;
     killLeftover(this.pidFile);
-    killLeftover(path.join(path.dirname(this.pidFile), 'tunnel.pid')); // file name used by older versions
   }
 
   stop() {

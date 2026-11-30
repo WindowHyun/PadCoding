@@ -257,14 +257,13 @@ function showWindow() {
 
 // ---------- actions ----------
 function setInternet(on) {
-  if (on && tokenLost) {
-    toast('인터넷 접속을 켜지 못했습니다', '저장된 고정 주소 토큰을 읽을 수 없습니다. 인터넷 접속 탭에서 토큰을 다시 입력하세요.');
-    on = false;
-  }
-  settings.internet = on;
+  settings.internet = on; // the choice is kept; the tunnel itself starts once the token can be read again
   saveSettings();
   recentLogs.length = 0;
-  if (on) pad.tunnel.start(); else pad.tunnel.stop();
+  if (on && tokenLost) {
+    toast('인터넷 접속을 켜지 못했습니다', '저장된 고정 주소 토큰을 읽을 수 없습니다. 인터넷 접속 탭에서 토큰을 다시 입력하세요.');
+  } else if (on) pad.tunnel.start();
+  else pad.tunnel.stop();
   lastTray = ''; // Electron already flipped the menu's checkbox; rebuild it so it shows the real state
   updateTray();
   pushState();

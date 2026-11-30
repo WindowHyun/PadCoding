@@ -1,6 +1,8 @@
 // Runs before `npm start` and `npm run dist`. The installer copies ../server/node_modules, so it has to be
-// there. `--prod` (dist) installs what the lockfile says, without dev tools;
-// otherwise the install only happens when something is missing, so starting works offline.
+// there. `--prod` (dist) always installs exactly what package-lock.json says, without dev tools; otherwise the
+// install only happens when something is missing, so starting works offline.
+// The install happens in a temporary folder and replaces server/node_modules only when it succeeded, so a failed
+// or offline run never leaves the server without its dependencies.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,15 +13,23 @@ const needed = ['qrcode', 'ws', 'node-pty', '@xterm/xterm', '@xterm/addon-fit', 
 const missing = () => needed.filter((m) => !fs.existsSync(path.join(server, 'node_modules', ...m.split('/'))));
 const prod = process.argv.includes('--prod');
 
-if (prod || missing().length) {
-  // `install` (not `ci`): a failed or offline run must not wipe what is already in server/node_modules.
-  const args = ['install', '--no-audit', '--no-fund', ...(prod ? ['--omit=dev'] : [])];
-  const r = spawnSync('npm', args, { cwd: server, stdio: 'inherit', shell: process.platform === 'win32' });
+function install() {
+  const tmp = path.join(server, '.deps-tmp');
+  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.mkdirSync(tmp);
+  for (const f of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(server, f), path.join(tmp, f));
+  const r = spawnSync('npm', ['ci', '--no-audit', '--no-fund', ...(prod ? ['--omit=dev'] : [])], { cwd: tmp, stdio: 'inherit', shell: process.platform === 'win32' });
   if (r.status !== 0) {
-    console.error('server 의존성을 설치하지 못했습니다. server 폴더에서 npm install을 직접 실행해 보세요.');
+    fs.rmSync(tmp, { recursive: true, force: true });
+    console.error('server 의존성을 설치하지 못했습니다. 기존 server/node_modules는 그대로 두었습니다.');
     process.exit(1);
   }
+  fs.rmSync(path.join(server, 'node_modules'), { recursive: true, force: true });
+  fs.renameSync(path.join(tmp, 'node_modules'), path.join(server, 'node_modules'));
+  fs.rmSync(tmp, { recursive: true, force: true });
 }
+
+if (prod || missing().length) install();
 const still = missing();
 if (still.length) {
   console.error(`server/node_modules에 ${still.join(', ')}이(가) 없습니다.`);

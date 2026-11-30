@@ -413,7 +413,8 @@ export function createPadServer({
     const sfs = req.headers['sec-fetch-site'];
     if (sfs && sfs !== 'same-origin' && sfs !== 'none') return true;
     const origin = req.headers.origin;
-    return origin !== undefined && !originMatches(req, origin);
+    // Sec-Fetch-Site cannot be set by a web page, so "same-origin" settles it even if a tunnel rewrote the Host header.
+    return origin !== undefined && sfs !== 'same-origin' && !originMatches(req, origin);
   }
 
   function sessionCookie(req, value, maxAgeDays) {
@@ -481,7 +482,10 @@ export function createPadServer({
       if (!allowHeaderToken && req.headers['x-padcoding-token'] !== undefined) {
         return send(res, 401, { error: '토큰 헤더 접속은 꺼져 있습니다. 서버를 PADCODING_ALLOW_HEADER_TOKEN=1 로 시작하세요.' });
       }
-      const stale = parseCookies(req).pc_sid || parseCookies(req).pc_token ? { 'Set-Cookie': clearCookies } : {};
+      // Only a cookie that is really invalid is cleared. A valid home-network cookie that is refused just
+      // because this request looks like internet traffic must survive for when it is used at home again.
+      const c = parseCookies(req);
+      const stale = (c.pc_sid && !auth.findDevice(c.pc_sid)) || c.pc_token ? { 'Set-Cookie': clearCookies } : {};
       if (url.pathname === '/') {
         return send(res, 401, loginPage({ needOtp: external(req) }), 'text/html; charset=utf-8', stale);
       }
@@ -576,7 +580,7 @@ export function createPadServer({
   /** Browsers always send Origin on WebSockets; scripts and the app's own clients may send none. */
   function sameOrigin(req) {
     const origin = req.headers.origin;
-    return origin === undefined || originMatches(req, origin);
+    return origin === undefined || req.headers['sec-fetch-site'] === 'same-origin' || originMatches(req, origin);
   }
 
   function attach(ws, s, device) {
