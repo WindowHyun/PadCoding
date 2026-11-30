@@ -2,6 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:importantForAutofill="noExcludeDescendants"
     android:orientation="vertical"
     android:paddingHorizontal="24dp"
     android:paddingTop="8dp">
@@ -28,5 +29,5 @@
         android:layout_height="wrap_content"
         android:hint="@string/field_token"
         android:importantForAutofill="no"
-        android:inputType="textVisiblePassword" />
+        android:inputType="text|textNoSuggestions" />
 </LinearLayout>

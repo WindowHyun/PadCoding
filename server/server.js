@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import pty from 'node-pty';
 
@@ -24,6 +25,9 @@ function argValue(name) {
 }
 const PORT = Number(argValue('port') ?? process.env.PADCODING_PORT ?? 7681);
 const HOST = argValue('host') ?? process.env.PADCODING_HOST ?? '0.0.0.0';
+const NAMED_TUNNEL_TOKEN = process.env.PADCODING_TUNNEL_TOKEN || '';
+const PUBLIC_URL = process.env.PADCODING_PUBLIC_URL || '';
+const TUNNEL = process.argv.includes('--tunnel') || process.env.PADCODING_TUNNEL === '1' || !!NAMED_TUNNEL_TOKEN;
 const MAX_BUFFER = 512 * 1024; // replay buffer per session (characters)
 const CONFIG_DIR = path.join(os.homedir(), '.padcoding');
 
@@ -52,17 +56,64 @@ function parseCookies(req) {
   const out = {};
   for (const part of (req.headers.cookie || '').split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) continue;
+    try { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); } catch {}
   }
   return out;
 }
 
+// ---------- client identity (direct, or through the Cloudflare tunnel) ----------
+function isLoopback(addr = '') {
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+// Requests from cloudflared arrive from loopback; only then trust its headers.
+function clientIp(req) {
+  const ra = req.socket.remoteAddress || '';
+  const cf = req.headers['cf-connecting-ip'];
+  return isLoopback(ra) && typeof cf === 'string' && cf ? cf : ra;
+}
+
+function isHttps(req) {
+  if (!isLoopback(req.socket.remoteAddress)) return false;
+  return req.headers['x-forwarded-proto'] === 'https' || /https/.test(String(req.headers['cf-visitor'] || ''));
+}
+
+// ---------- brute-force protection ----------
+// Wrong tokens from one IP: after MAX_FAILURES within the window, block it for a while.
+const MAX_FAILURES = 10;
+const FAILURE_WINDOW = 15 * 60 * 1000;
+const BLOCK_TIME = 15 * 60 * 1000;
+const failures = new Map(); // ip -> { count, first, blockedUntil }
+
+function isBlocked(ip) {
+  const f = failures.get(ip);
+  return !!f && f.blockedUntil > Date.now();
+}
+
+function noteFailure(ip) {
+  const now = Date.now();
+  let f = failures.get(ip);
+  if (!f || now - f.first > FAILURE_WINDOW) f = { count: 0, first: now, blockedUntil: 0 };
+  f.count++;
+  if (f.count >= MAX_FAILURES) {
+    f.blockedUntil = now + BLOCK_TIME;
+    console.warn(`[보안] ${ip} 에서 잘못된 토큰이 ${f.count}번 들어와 15분간 차단합니다.`);
+  }
+  failures.set(ip, f);
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, f] of failures) if (f.blockedUntil < now && now - f.first > FAILURE_WINDOW) failures.delete(ip);
+}, 60 * 1000).unref();
+
 function isAuthed(req, url) {
-  return (
-    tokenOk(parseCookies(req).pc_token) ||
-    tokenOk(req.headers['x-padcoding-token']) ||
-    tokenOk(url.searchParams.get('token'))
-  );
+  const presented = [parseCookies(req).pc_token, req.headers['x-padcoding-token'], url.searchParams.get('token')]
+    .filter((t) => typeof t === 'string' && t);
+  if (presented.some(tokenOk)) return true;
+  if (presented.length) noteFailure(clientIp(req));
+  return false;
 }
 
 // ---------- sessions ----------
@@ -91,6 +142,7 @@ function createSession({ cwd, kind = 'claude', cols = 100, rows = 30 }) {
   const env = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   if (!IS_WIN && !env.LANG) env.LANG = 'C.UTF-8';
   delete env.PADCODING_TOKEN;
+  delete env.PADCODING_TUNNEL_TOKEN;
   // If this server was itself started from inside Claude Code, don't let the
   // new sessions think they are its children.
   for (const k of [
@@ -199,8 +251,17 @@ const STATIC = {
   '/vendor/addon-web-links.js': [path.join(__dirname, 'node_modules/@xterm/addon-web-links/lib/addon-web-links.js'), 'text/javascript; charset=utf-8'],
 };
 
+// No framing by other sites (clickjacking), and never leak the URL (it may hold the token).
+const SECURITY_HEADERS = {
+  'Cache-Control': 'no-store',
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "frame-ancestors 'none'",
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+};
+
 function send(res, status, body, type = 'application/json; charset=utf-8') {
-  res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+  res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': type });
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 
@@ -221,6 +282,9 @@ function readJson(req) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
+    if (isBlocked(clientIp(req))) {
+      return send(res, 429, '잘못된 토큰이 너무 많이 입력되어 잠시 차단되었습니다. 15분 뒤에 다시 시도하세요.', 'text/plain; charset=utf-8');
+    }
     if (!isAuthed(req, url)) {
       if (url.pathname === '/') {
         return send(res, 401, LOGIN_PAGE, 'text/html; charset=utf-8');
@@ -230,8 +294,10 @@ const server = http.createServer(async (req, res) => {
 
     // A token in the URL becomes a cookie, then the URL is cleaned.
     if (url.searchParams.has('token') && req.method === 'GET' && url.pathname === '/') {
+      const secure = isHttps(req) ? '; Secure' : '';
       res.writeHead(302, {
-        'Set-Cookie': `pc_token=${encodeURIComponent(TOKEN)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000`,
+        ...SECURITY_HEADERS,
+        'Set-Cookie': `pc_token=${encodeURIComponent(TOKEN)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000${secure}`,
         Location: '/',
       });
       return res.end();
@@ -288,16 +354,29 @@ const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
 
 server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url, 'http://localhost');
-  const origin = req.headers.origin;
-  // Block other websites from driving the terminal through the browser.
-  const sameOrigin = !origin || origin === 'null' || new URL(origin).host === req.headers.host;
+  if (isBlocked(clientIp(req))) {
+    socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
+    return socket.destroy();
+  }
   const s = sessions.get(url.searchParams.get('session'));
-  if (url.pathname !== '/ws' || !isAuthed(req, url) || !sameOrigin || !s) {
+  if (url.pathname !== '/ws' || !isAuthed(req, url) || !sameOrigin(req) || !s) {
     socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
     return socket.destroy();
   }
   wss.handleUpgrade(req, socket, head, (ws) => attach(ws, s));
 });
+
+// Block other websites from driving the terminal through the viewer's browser.
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin || origin === 'null') return true;
+  let host;
+  try { host = new URL(origin).host; } catch { return false; }
+  if (host === req.headers.host) return true;
+  // Through the tunnel the Host header may be rewritten; cloudflared keeps the public one here.
+  const fwd = req.headers['x-forwarded-host'];
+  return isLoopback(req.socket.remoteAddress) && typeof fwd === 'string' && host === fwd;
+}
 
 function attach(ws, s) {
   ws.isAlive = true;
@@ -359,9 +438,87 @@ server.listen(PORT, HOST, () => {
     console.log(`  http://${ip}:${PORT}/?token=${TOKEN}${hint}`);
   }
   console.log('\n종료하려면 Ctrl+C를 누르세요.\n');
+  if (TUNNEL) startTunnel();
 });
 
+// ---------- internet access (Cloudflare Tunnel) ----------
+// --tunnel                       quick tunnel: free, no account, new https://*.trycloudflare.com URL each start
+// PADCODING_TUNNEL_TOKEN=...     named tunnel from the Cloudflare dashboard: fixed URL on your own domain
+//   (+ PADCODING_PUBLIC_URL=https://pad.example.com to print it)
+let tunnelProc = null;
+let tunnelMissing = false;
+let shuttingDown = false;
+
+function findCloudflared() {
+  if (process.env.PADCODING_CLOUDFLARED) return process.env.PADCODING_CLOUDFLARED;
+  const known = IS_WIN
+    ? ['C:\\Program Files (x86)\\cloudflared\\cloudflared.exe', 'C:\\Program Files\\cloudflared\\cloudflared.exe']
+    : ['/usr/local/bin/cloudflared', '/usr/bin/cloudflared'];
+  return known.find((p) => fs.existsSync(p)) || 'cloudflared';
+}
+
+function printPublicUrl(base) {
+  console.log('\n==================== 외부 접속 ====================');
+  console.log('인터넷 어디서든 아래 주소로 접속할 수 있습니다:');
+  console.log(`  ${base}/?token=${TOKEN}`);
+  if (!NAMED_TUNNEL_TOKEN) console.log('(임시 주소라서 서버를 다시 켜면 바뀝니다. 앱의 서버 주소도 바꿔 주세요.)');
+  console.log('===================================================\n');
+  try { fs.writeFileSync(path.join(CONFIG_DIR, 'public-url'), base + '\n'); } catch {}
+}
+
+function startTunnel() {
+  const bin = findCloudflared();
+  const args = NAMED_TUNNEL_TOKEN
+    ? ['tunnel', '--no-autoupdate', 'run']
+    : ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${PORT}`];
+  // The tunnel token goes through the environment so it doesn't show up in the process list.
+  const env = { ...process.env, TUNNEL_TOKEN: NAMED_TUNNEL_TOKEN || '' };
+  delete env.PADCODING_TOKEN;
+  console.log('Cloudflare 터널을 여는 중...');
+  tunnelProc = spawn(bin, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+
+  let announced = false;
+  const recent = []; // last log lines, shown if the tunnel exits
+  const onLine = (buf) => {
+    const text = buf.toString();
+    for (const line of text.split('\n')) if (line.trim()) { recent.push(line.trim()); if (recent.length > 4) recent.shift(); }
+    const m = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
+    if (m && !announced) { announced = true; printPublicUrl(m[0]); }
+    if (NAMED_TUNNEL_TOKEN && !announced && /Registered tunnel connection/.test(text)) {
+      announced = true;
+      if (PUBLIC_URL) printPublicUrl(PUBLIC_URL.replace(/\/+$/, ''));
+      else console.log('Cloudflare 터널이 연결되었습니다 (Cloudflare에서 지정한 주소로 접속하세요).');
+    }
+    if (/ERR|error/i.test(text) && !/Cannot determine default (configuration|origin certificate)/.test(text)) {
+      for (const line of text.split('\n')) if (/ERR/.test(line)) console.warn('[터널]', line.trim());
+    }
+  };
+  tunnelProc.stdout.on('data', onLine);
+  tunnelProc.stderr.on('data', onLine);
+
+  tunnelProc.on('error', (e) => {
+    if (e.code === 'ENOENT') {
+      tunnelMissing = true;
+      console.error('\n[터널] cloudflared를 찾을 수 없습니다. 설치 후 다시 실행하세요:');
+      console.error('  Windows:  winget install --id Cloudflare.cloudflared');
+      console.error('  (또는 PADCODING_CLOUDFLARED 환경 변수에 cloudflared 경로를 지정)\n');
+    } else {
+      console.error('[터널] 실행 실패:', e.message);
+    }
+    tunnelProc = null;
+  });
+  tunnelProc.on('exit', (code) => {
+    tunnelProc = null;
+    if (shuttingDown || tunnelMissing) return;
+    console.warn(`[터널] 종료되었습니다 (코드 ${code}). 10초 뒤 다시 연결합니다.`);
+    for (const line of recent) console.warn('  ', line.replace(/^\S+Z\s+/, ''));
+    setTimeout(() => { if (!shuttingDown) startTunnel(); }, 10000);
+  });
+}
+
 function shutdown() {
+  shuttingDown = true;
+  if (tunnelProc) try { tunnelProc.kill(); } catch {}
   for (const s of sessions.values()) try { s.pty.kill(); } catch {}
   process.exit(0);
 }
