@@ -24,6 +24,10 @@
     <string name="scan_not_padcoding">PadCoding 접속 QR이 아닙니다.</string>
     <string name="scan_exists">이미 추가된 서버입니다.</string>
     <string name="scan_updated">\"%1$s\"의 인터넷 주소를 새 주소로 바꿨습니다.</string>
+    <string name="cleartext_refused">http:// 주소는 집 네트워크, Tailscale, 이 태블릿에서만 쓸 수 있습니다. 인터넷 주소는 https:// 로 시작해야 합니다.</string>
+    <string name="token_unreadable">토큰을 읽을 수 없습니다. 길게 눌러 수정하고 토큰을 다시 입력하세요.</string>
+    <string name="notif_public_title">PadCoding</string>
+    <string name="notif_public_text">새 작업 알림이 있습니다</string>
     <string name="default_name_lan">내 PC</string>
     <string name="default_name_internet">내 PC (인터넷)</string>
 </resources>

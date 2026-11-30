@@ -12,6 +12,8 @@ data class Server(
     val name: String,
     val baseUrl: String,
     val token: String,
+    /** The encrypted token as stored, when it could not be decrypted. Kept so saving the list never erases it. */
+    val unreadableToken: String? = null,
 ) {
     /** URL that logs in with the token; the server turns it into a cookie and redirects to "/". */
     fun loginUrl(): String =
@@ -29,11 +31,13 @@ object ServerStore {
         var legacy = false
         val list = MutableList(arr.length()) { i ->
             val o = arr.getJSONObject(i)
+            val enc = if (o.has("tokenEnc")) o.getString("tokenEnc") else null
             val token = when {
-                o.has("tokenEnc") -> TokenCipher.decrypt(o.getString("tokenEnc"))
+                enc != null -> TokenCipher.decrypt(enc)
                 else -> o.optString("token").also { if (it.isNotEmpty()) legacy = true }
             }
-            Server(o.getString("id"), o.getString("name"), o.getString("baseUrl"), token)
+            val lost = if (enc != null && enc.isNotEmpty() && token.isEmpty()) enc else null
+            Server(o.getString("id"), o.getString("name"), o.getString("baseUrl"), token, lost)
         }
         // Older versions stored tokens in plain text: re-save them encrypted.
         if (legacy) save(context, list)
@@ -45,10 +49,42 @@ object ServerStore {
         for (s in servers) {
             arr.put(
                 JSONObject().put("id", s.id).put("name", s.name).put("baseUrl", s.baseUrl)
-                    .put("tokenEnc", TokenCipher.encrypt(s.token))
+                    .put("tokenEnc", if (s.token.isEmpty() && s.unreadableToken != null) s.unreadableToken else TokenCipher.encrypt(s.token))
             )
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
+    }
+
+    /** True for addresses where plain http is acceptable: this device, the home network, Tailscale. */
+    fun isPrivateHost(rawHost: String): Boolean {
+        val host = rawHost.trim().removePrefix("[").removeSuffix("]").lowercase()
+        if (host.isEmpty()) return false
+        if (host == "localhost" || host == "::1") return true
+        if (host.contains(':')) {
+            // IPv6: link-local (fe80::/10) and unique local (fc00::/7, which includes Tailscale's fd7a:...)
+            return host.startsWith("fe8") || host.startsWith("fe9") || host.startsWith("fea") || host.startsWith("feb") ||
+                host.startsWith("fc") || host.startsWith("fd")
+        }
+        val parts = host.split('.')
+        if (parts.size == 4 && parts.all { it.isNotEmpty() && it.all(Char::isDigit) }) {
+            val n = parts.map { it.toIntOrNull() ?: return false }
+            if (n.any { it > 255 }) return false
+            return n[0] == 127 || n[0] == 10 ||
+                (n[0] == 172 && n[1] in 16..31) ||
+                (n[0] == 192 && n[1] == 168) ||
+                (n[0] == 169 && n[1] == 254) ||
+                (n[0] == 100 && n[1] in 64..127)
+        }
+        // Names: a bare name or .local / .lan / .home.arpa is the home network, .ts.net is Tailscale (encrypted anyway).
+        return !host.contains('.') || host.endsWith(".local") || host.endsWith(".lan") ||
+            host.endsWith(".home.arpa") || host.endsWith(".ts.net")
+    }
+
+    /** http:// is only for private addresses; anything on the internet has to be https://. */
+    fun cleartextAllowed(baseUrl: String): Boolean {
+        if (baseUrl.startsWith("https://")) return true
+        val host = runCatching { Uri.parse(baseUrl).host }.getOrNull() ?: return false
+        return isPrivateHost(host)
     }
 
     /**

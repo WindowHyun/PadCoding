@@ -34,7 +34,7 @@ for (const b of document.querySelectorAll('nav button')) {
 
 function qrCard(label, url, qr) {
   const copy = el('button', { className: 'ghost small', textContent: '주소 복사' });
-  copy.onclick = async () => { await window.pad.copy(url); toast('토큰이 포함된 주소를 복사했습니다'); };
+  copy.onclick = async () => { await window.pad.copy(url); toast('토큰이 포함된 주소를 복사했습니다. 30초 뒤 클립보드에서 지워집니다'); };
   return el('div', { className: 'qr' },
     el('img', { src: qr, alt: `${label} 접속 QR` }),
     el('div', { className: 'label', textContent: label }),
@@ -52,6 +52,7 @@ const NET_STATE = {
 
 // ---------- render ----------
 function render() {
+  if (!state) return; // the first state has not arrived yet
   const s = state;
   const online = s.internet.state === 'running';
   $('#status').replaceChildren(
@@ -79,6 +80,10 @@ function render() {
   if (s.internet.state === 'running' && s.internet.url && !s.internet.named) msg += ' 임시 주소라서 PadCoding을 다시 켜면 바뀝니다. 바뀌면 앱에서 QR을 다시 찍으면 주소만 갱신됩니다.';
   $('#internet-state').textContent = msg;
   $('#missing').hidden = s.internet.state !== 'missing';
+  $('#token-lost').hidden = !s.internet.tokenLost;
+  const logs = s.internet.logs || [];
+  $('#tunnel-log').hidden = logs.length === 0;
+  $('#tunnel-log').textContent = logs.join('\n');
   $('#internet-qr').replaceChildren(...(s.internet.qr ? [qrCard('인터넷', s.internet.login, s.internet.qr)] : []));
   $('#totp-setup').hidden = s.totp.used;
   $('#totp-done').hidden = !s.totp.used;
@@ -86,7 +91,7 @@ function render() {
   $('#totp-secret').textContent = secretShown ? s.totp.secret : '••••••••••••••••';
   $('#show-secret').textContent = secretShown ? '숨기기' : '보기';
   if (document.activeElement !== $('#public-url')) $('#public-url').value = s.internet.publicUrl || '';
-  $('#named-token').placeholder = s.internet.named ? '저장됨 (바꾸려면 새 토큰 입력)' : '비워 두면 임시 주소 사용';
+  $('#named-token').placeholder = s.internet.named ? '저장됨 (바꾸려면 새 토큰 입력)' : '터널 토큰';
 
   // Devices
   const list = $('#devices');
@@ -113,13 +118,17 @@ function render() {
 }
 
 async function refresh() {
-  state = await window.pad.state();
-  render();
+  try {
+    state = await window.pad.state();
+    render();
+  } catch (e) {
+    toast('상태를 불러오지 못했습니다. 잠시 뒤 다시 시도합니다.');
+  }
 }
 
 // ---------- actions ----------
 $('#show-token').onclick = () => { tokenShown = !tokenShown; render(); };
-$('#copy-token').onclick = async () => { await window.pad.copy(state.token); toast('토큰을 복사했습니다'); };
+$('#copy-token').onclick = async () => { if (!state) return; await window.pad.copy(state.token); toast('토큰을 복사했습니다. 30초 뒤 클립보드에서 지워집니다'); };
 $('#show-secret').onclick = () => { secretShown = !secretShown; render(); };
 $('#internet-on').onchange = (e) => window.pad.setInternet(e.target.checked);
 $('#install-cf').onclick = () => window.pad.installCloudflared();
@@ -127,6 +136,16 @@ $('#reset-totp').onclick = async () => { if (await window.pad.resetTotp()) toast
 $('#rotate').onclick = async () => { if (await window.pad.rotateToken()) toast('토큰을 재발급했습니다. 앱에서 QR을 다시 찍으세요'); };
 $('#auto-start').onchange = (e) => window.pad.setAutoStart(e.target.checked);
 $('#prevent-sleep').onchange = (e) => window.pad.setPreventSleep(e.target.checked);
+$('#reset-tunnel').onclick = async () => {
+  try {
+    await window.pad.saveTunnel({ reset: true });
+    $('#named-token').value = '';
+    $('#public-url').value = '';
+    $('#tunnel-msg').textContent = '임시 주소를 쓰도록 되돌렸습니다.';
+  } catch (e) {
+    $('#tunnel-msg').textContent = String(e.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  }
+};
 $('#save-tunnel').onclick = async () => {
   try {
     const tok = $('#named-token').value;

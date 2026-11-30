@@ -33,7 +33,8 @@ class MainActivity : AppCompatActivity() {
                 val v = convertView ?: LayoutInflater.from(context).inflate(R.layout.item_server, parent, false)
                 val s = getItem(position)!!
                 v.findViewById<TextView>(R.id.name).text = s.name
-                v.findViewById<TextView>(R.id.url).text = s.baseUrl
+                v.findViewById<TextView>(R.id.url).text =
+                    if (s.unreadableToken != null) getString(R.string.token_unreadable) else s.baseUrl
                 return v
             }
         }
@@ -81,6 +82,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val base = parsed.first
+        if (!ServerStore.cleartextAllowed(base)) {
+            Toast.makeText(this, R.string.cleartext_refused, Toast.LENGTH_LONG).show()
+            return
+        }
         val https = base.startsWith("https://")
         // Same server already saved: nothing to do.
         if (servers.any { it.baseUrl == base && it.token == token }) {
@@ -100,6 +105,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun open(s: Server) {
+        if (s.unreadableToken != null) {
+            Toast.makeText(this, R.string.token_unreadable, Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!ServerStore.cleartextAllowed(s.baseUrl)) {
+            Toast.makeText(this, R.string.cleartext_refused, Toast.LENGTH_LONG).show()
+            return
+        }
         startActivity(
             Intent(this, TerminalActivity::class.java)
                 .putExtra(TerminalActivity.EXTRA_URL, s.loginUrl())
@@ -130,6 +143,10 @@ class MainActivity : AppCompatActivity() {
                     return@setOnClickListener
                 }
                 val (base, urlToken) = parsed
+                if (!ServerStore.cleartextAllowed(base)) {
+                    Toast.makeText(this, R.string.cleartext_refused, Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
                 val finalToken = urlToken ?: token.text.toString().trim()
                 val finalName = name.text.toString().trim().ifEmpty { base.substringAfter("://") }
                 val server = Server(existing?.id ?: java.util.UUID.randomUUID().toString(), finalName, base, finalToken)

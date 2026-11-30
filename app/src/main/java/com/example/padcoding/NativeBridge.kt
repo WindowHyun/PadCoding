@@ -9,6 +9,7 @@ import android.webkit.JavascriptInterface
 class NativeBridge(private val activity: TerminalActivity) {
     @JavascriptInterface
     fun notify(title: String, body: String, sessionId: String) {
-        Notifier.showAlert(activity, activity.serverUrl, title.take(80), body.take(300), sessionId.take(32))
+        val id = TerminalActivity.safeSession(sessionId) ?: return
+        Notifier.showAlert(activity, activity.serverUrl, title.take(80), body.take(300), id)
     }
 }

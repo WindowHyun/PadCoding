@@ -44,6 +44,10 @@
         <label class="switch"><input type="checkbox" id="internet-on"><span></span></label>
       </div>
       <div id="internet-state" class="state"></div>
+      <div id="token-lost" class="callout warn" hidden>
+        저장된 고정 주소 토큰을 읽을 수 없어 인터넷 접속을 켜지 않았습니다. 아래 “고정 주소 사용하기”에서 토큰을 다시 입력하세요.
+      </div>
+      <pre id="tunnel-log" class="note" hidden></pre>
       <div id="missing" class="callout warn" hidden>
         cloudflared가 설치되어 있지 않습니다.
         <button id="install-cf" class="primary">cloudflared 설치</button>
@@ -69,9 +73,11 @@
         <p class="note">임시 주소는 PadCoding을 켤 때마다 바뀝니다. 고정 주소를 쓰려면 Cloudflare 대시보드 →
           Zero Trust → Networks → Tunnels에서 터널을 만들고, Public Hostname을 <code>http://localhost:7681</code>로 연결한 뒤
           토큰과 주소를 넣으세요.</p>
-        <label>터널 토큰 <input id="named-token" type="password" placeholder="비워 두면 임시 주소 사용" autocomplete="off"></label>
+        <p class="note">고정 주소의 로그인 페이지는 누구나 찾아 접속을 시도할 수 있습니다. Cloudflare Access(이메일·소셜 로그인)를 앞에 두면 한 겹이 더해집니다.
+          터널 토큰이 새면 Cloudflare 대시보드에서 토큰을 다시 발급하세요.</p>
+        <label>터널 토큰 <input id="named-token" type="password" placeholder="비워 두면 저장된 토큰을 그대로 씁니다" autocomplete="off"></label>
         <label>고정 주소 <input id="public-url" placeholder="https://pad.example.com" autocomplete="off"></label>
-        <div class="row"><button id="save-tunnel" class="primary">저장</button><span id="tunnel-msg" class="note"></span></div>
+        <div class="row"><button id="save-tunnel" class="primary">저장</button><button id="reset-tunnel" class="ghost">임시 주소로 돌아가기</button><span id="tunnel-msg" class="note"></span></div>
       </details>
     </section>
 
@@ -89,6 +95,8 @@
         <span><b>Windows 시작 시 자동 실행</b><small id="auto-start-note">로그인하면 트레이에서 조용히 시작합니다.</small></span></label>
       <label class="setting"><input type="checkbox" id="prevent-sleep">
         <span><b>작업 중에는 PC 절전 막기</b><small id="sleep-note">세션이 일하는 동안 PC가 잠들어 연결이 끊기지 않게 합니다.</small></span></label>
+      <p class="note">접속 기록은 <code>~/.padcoding/audit.log</code>에 남습니다. 토큰과 인증 코드는 기록하지 않습니다.
+        브라우저로 접속하면 세션 쿠키가 같은 주소의 다른 포트(예: 개발 서버)에도 전달되므로, 태블릿에서는 앱 사용을 권장합니다.</p>
       <div class="card danger">
         <h3>토큰 재발급</h3>
         <p class="note">토큰이 새어 나갔다고 생각되면 재발급하세요. 모든 기기가 로그아웃됩니다.</p>

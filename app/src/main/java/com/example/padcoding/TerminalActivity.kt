@@ -31,6 +31,11 @@ class TerminalActivity : AppCompatActivity() {
 
         /** True while a terminal screen is on screen (then the page shows its own toasts). */
         @Volatile var isVisible = false
+
+        private val SESSION_ID = Regex("^[0-9a-f]{1,32}$")
+
+        /** Session ids are hex; anything else never reaches JavaScript. */
+        fun safeSession(id: String?): String? = id?.takeIf { SESSION_ID.matches(it) }
     }
 
     /** Login URL of the server this screen shows (used by notifications to come back here). */
@@ -52,9 +57,10 @@ class TerminalActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         startUrl = intent.getStringExtra(EXTRA_URL) ?: run { finish(); return }
+        if (!ServerStore.cleartextAllowed(startUrl)) { finish(); return }
         origin = Uri.parse(startUrl).let { "${it.scheme}://${it.authority}" }
         title = intent.getStringExtra(EXTRA_NAME) ?: getString(R.string.app_name)
-        pendingSession = intent.getStringExtra(EXTRA_SESSION)
+        pendingSession = safeSession(intent.getStringExtra(EXTRA_SESSION))
 
         errorView = findViewById(R.id.error)
         web = findViewById(R.id.web)
@@ -130,7 +136,7 @@ class TerminalActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val url = intent.getStringExtra(EXTRA_URL) ?: return
-        val session = intent.getStringExtra(EXTRA_SESSION)
+        val session = safeSession(intent.getStringExtra(EXTRA_SESSION))
         if (url == startUrl) {
             if (session != null) web.evaluateJavascript("location.hash = '#s=$session'", null)
         } else {

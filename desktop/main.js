@@ -4,7 +4,7 @@
 
 import {
   app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, Notification,
-  powerSaveBlocker, safeStorage, shell, clipboard,
+  powerSaveBlocker, powerMonitor, safeStorage, shell, clipboard, session,
 } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,9 +17,11 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_DIR = app.isPackaged ? path.join(process.resourcesPath, 'server') : path.join(HERE, '..', 'server');
 const CONFIG_DIR = path.join(os.homedir(), '.padcoding');
 const SETTINGS_FILE = path.join(CONFIG_DIR, 'desktop.json');
+// The only sites the window may open in the browser.
+const LINK_HOSTS = new Set(['github.com', 'dash.cloudflare.com', 'one.dash.cloudflare.com', 'developers.cloudflare.com', 'tailscale.com']);
 const asset = (name) => path.join(HERE, 'assets', name);
 
-const QRCode = createRequire(path.join(SERVER_DIR, 'package.json'))('qrcode');
+let QRCode = null; // loaded in main(), so a missing module shows an error instead of killing the app silently
 
 // Must match build.appId (the installer gives its Start-menu shortcut this ID, and Windows
 // shows notifications under that shortcut's name). Dev runs use their own ID so Windows
@@ -30,8 +32,15 @@ app.setAppUserModelId(app.isPackaged ? 'com.padcoding.desktop' : 'com.padcoding.
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => showWindow());
-  app.whenReady().then(main);
+  app.on('second-instance', () => { if (ready) showWindow(); else wantWindow = true; });
+  app.on('before-quit', () => { quitting = true; });
+  app.whenReady().then(() => main().catch(fail));
+}
+
+// Anything that stops the app from starting is shown to the user, never swallowed.
+function fail(e) {
+  dialog.showErrorBox('PadCoding를 시작할 수 없습니다', String(e?.message || e));
+  app.exit(1);
 }
 
 // ---------- settings ----------
@@ -48,13 +57,20 @@ function saveSettings() {
 }
 
 // The named-tunnel token is a secret: keep it encrypted with Windows DPAPI.
-function namedToken() {
+// If it cannot be read back (other Windows account, restored profile) the tunnel must not quietly
+// fall back to a temporary address that bypasses whatever protects the fixed one.
+let tokenLost = false;
+
+function readNamedToken() {
+  tokenLost = false;
   if (!settings.namedTokenEnc) return '';
-  try { return safeStorage.decryptString(Buffer.from(settings.namedTokenEnc, 'base64')); } catch { return ''; }
+  try { return safeStorage.decryptString(Buffer.from(settings.namedTokenEnc, 'base64')); } catch { tokenLost = true; return ''; }
 }
 
 function setNamedToken(value) {
-  settings.namedTokenEnc = value ? safeStorage.encryptString(value).toString('base64') : '';
+  if (!value) { settings.namedTokenEnc = ''; return; }
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('이 PC에서는 토큰을 안전하게 저장할 수 없습니다.');
+  settings.namedTokenEnc = safeStorage.encryptString(value).toString('base64');
 }
 
 // ---------- state ----------
@@ -63,17 +79,26 @@ let tray = null;
 let win = null;
 let quitting = false;
 let sleepBlocker = null;
+let ready = false;
+let wantWindow = false;
+let lastTray = '';
+const recentLogs = [];
 
 async function main() {
   loadSettings();
   Menu.setApplicationMenu(null);
 
+  // The window only ever shows our own local page: no permission prompts, no other origins.
+  session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
+
+  QRCode = createRequire(path.join(SERVER_DIR, 'package.json'))('qrcode');
   const { createPadServer } = await import(pathToFileURL(path.join(SERVER_DIR, 'lib', 'core.js')).href);
   try {
     pad = createPadServer({
       port: settings.port,
       configDir: CONFIG_DIR,
-      tunnel: { namedToken: namedToken(), publicUrl: settings.publicUrl },
+      tunnel: { namedToken: readNamedToken(), publicUrl: settings.publicUrl },
     });
     await pad.start();
   } catch (e) {
@@ -95,14 +120,25 @@ async function main() {
   pad.events.on('blocked', ({ ip, what }) => {
     toast('의심스러운 접속을 차단했습니다', `${ip} 에서 잘못된 ${what === 'otp' ? '인증 코드' : '토큰'}가 반복되어 15분간 차단했습니다.`);
   });
+  // Tunnel problems (wrong token, rate limit ...) are shown in the Internet tab.
+  pad.events.on('log', (line) => {
+    recentLogs.push(String(line).replace(/[A-Za-z0-9_\-]{40,}/g, '…').slice(0, 300));
+    if (recentLogs.length > 6) recentLogs.shift();
+    pushState();
+  });
 
-  if (settings.internet) pad.tunnel.start();
+  registerIpc();
+  powerMonitor.on('shutdown', () => { quitting = true; });
+  if (settings.internet) {
+    if (tokenLost) toast('인터넷 접속을 켜지 못했습니다', '저장된 고정 주소 토큰을 읽을 수 없습니다. 인터넷 접속 탭에서 토큰을 다시 입력하세요.');
+    else pad.tunnel.start();
+  }
   setInterval(updateSleepBlocker, 30 * 1000);
 
   createTray();
-  registerIpc();
+  ready = true;
   // First run (nobody paired yet): open the window so the QR code is right there.
-  if (!process.argv.includes('--hidden') || pad.auth.listDevices().length === 0) showWindow();
+  if (wantWindow || !process.argv.includes('--hidden') || pad.auth.listDevices().length === 0) showWindow();
 }
 
 function toast(title, body) {
@@ -129,9 +165,14 @@ function createTray() {
 
 function updateTray() {
   if (!tray || !pad) return;
+  const sessionCount = pad.sessions().filter((x) => !x.exited).length;
+  // Rebuilding the menu closes one the user has open, so only do it when something changed.
+  const sig = JSON.stringify([sessionCount, pad.tunnel.state, settings.internet, settings.preventSleep, autoStartEnabled()]);
+  if (sig === lastTray) return;
+  lastTray = sig;
   const online = pad.tunnel.state === 'running';
   tray.setImage(nativeImage.createFromPath(asset(online ? 'tray-online.png' : 'tray.png')));
-  const sessions = pad.sessions().filter((s) => !s.exited).length;
+  const sessions = sessionCount;
   const net = { stopped: '꺼짐', starting: '연결 중…', running: '켜짐', error: '다시 연결 중…', missing: 'cloudflared 없음' }[pad.tunnel.state];
   tray.setToolTip(`PadCoding · 세션 ${sessions}개 · 인터넷 접속 ${net}`);
   tray.setContextMenu(Menu.buildFromTemplate([
@@ -176,11 +217,15 @@ function showWindow() {
   win.loadFile(path.join(HERE, 'ui', 'index.html'));
   // Links (README, Cloudflare dashboard) open in the browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https:\/\//.test(url)) shell.openExternal(url);
+    try {
+      const u = new URL(url);
+      if (u.protocol === 'https:' && LINK_HOSTS.has(u.hostname)) shell.openExternal(u.href);
+    } catch {}
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   // Closing the window keeps the server running in the tray.
+  win.on('session-end', () => { quitting = true; }); // Windows is logging off or shutting down
   win.on('close', (e) => {
     if (quitting) return;
     e.preventDefault();
@@ -191,6 +236,10 @@ function showWindow() {
 
 // ---------- actions ----------
 function setInternet(on) {
+  if (on && tokenLost) {
+    toast('인터넷 접속을 켜지 못했습니다', '저장된 고정 주소 토큰을 읽을 수 없습니다. 인터넷 접속 탭에서 토큰을 다시 입력하세요.');
+    on = false;
+  }
   settings.internet = on;
   saveSettings();
   if (on) pad.tunnel.start(); else pad.tunnel.stop();
@@ -262,7 +311,9 @@ async function getState() {
       url,
       login: url ? pad.loginUrl(url) : '',
       qr: url ? await qr(pad.loginUrl(url)) : '',
-      named: !!namedToken(),
+      named: !!settings.namedTokenEnc,
+      tokenLost,
+      logs: recentLogs.slice(),
       publicUrl: settings.publicUrl,
     },
     totp: { used: t.used, secret: t.secret, qr: await qr(t.uri) },
@@ -288,7 +339,14 @@ function registerIpc() {
   ipcMain.handle('set-internet', (_e, on) => setInternet(!!on));
   ipcMain.handle('set-prevent-sleep', (_e, on) => setPreventSleep(!!on));
   ipcMain.handle('set-auto-start', (_e, on) => setAutoStart(!!on));
-  ipcMain.handle('copy', (_e, text) => clipboard.writeText(String(text)));
+  // Tokens do not stay in the clipboard (or its history) for long.
+  let clipTimer = null;
+  ipcMain.handle('copy', (_e, text) => {
+    text = String(text);
+    clipboard.writeText(text);
+    clearTimeout(clipTimer);
+    clipTimer = setTimeout(() => { try { if (clipboard.readText() === text) clipboard.clear(); } catch {} }, 30 * 1000);
+  });
   ipcMain.handle('revoke-device', (_e, id) => pad.auth.revokeDevice(String(id)));
 
   ipcMain.handle('rotate-token', async () => {
@@ -303,21 +361,33 @@ function registerIpc() {
     return true;
   });
 
-  ipcMain.handle('save-tunnel', (_e, { namedToken: tok, publicUrl }) => {
-    const url = String(publicUrl || '').trim();
-    if (url && !/^https:\/\/[^\s/]+/.test(url)) throw new Error('고정 주소는 https:// 로 시작해야 합니다.');
-    if (typeof tok === 'string') setNamedToken(tok.trim());
-    // Both fields empty: back to the temporary (quick) tunnel.
-    if (!url && !tok) setNamedToken('');
+  // A blank token field means "keep the saved token". Going back to the temporary address is its own action.
+  ipcMain.handle('save-tunnel', (_e, { namedToken: tok, publicUrl, reset } = {}) => {
+    let url = '';
+    if (reset) {
+      setNamedToken('');
+    } else {
+      const raw = String(publicUrl || '').trim();
+      if (raw) {
+        let u;
+        try { u = new URL(raw); } catch { throw new Error('고정 주소는 https://pad.example.com 형식으로 적어 주세요.'); }
+        if (u.protocol !== 'https:' || u.username || u.password || (u.pathname !== '/' && u.pathname !== '') || u.search || u.hash) {
+          throw new Error('고정 주소는 https://호스트 형식이어야 합니다 (경로나 옵션 없이).');
+        }
+        url = u.origin;
+      }
+      if (typeof tok === 'string' && tok.trim()) setNamedToken(tok.trim());
+    }
     settings.publicUrl = url;
     saveSettings();
-    pad.tunnel.configure({ namedToken: namedToken(), publicUrl: settings.publicUrl });
+    pad.tunnel.configure({ namedToken: readNamedToken(), publicUrl: settings.publicUrl });
     pushState();
   });
 
   // cloudflared is not bundled: install it with winget in a visible console window.
   ipcMain.handle('install-cloudflared', () => {
-    spawn('cmd.exe', ['/c', 'start', '"cloudflared 설치"', 'cmd', '/k',
+    // The empty string is the window title: a quoted title does not survive Node's argument quoting on Windows.
+    spawn('cmd.exe', ['/c', 'start', '', 'cmd', '/k',
       'winget install --id Cloudflare.cloudflared -e --accept-package-agreements --accept-source-agreements && echo. && echo 설치가 끝났습니다. 이 창을 닫고 PadCoding에서 인터넷 접속을 다시 켜세요.'],
     { detached: true, stdio: 'ignore', windowsHide: false }).unref();
   });

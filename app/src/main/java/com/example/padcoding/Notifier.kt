@@ -50,7 +50,15 @@ object Notifier {
         // While the terminal is on screen the page shows its own toast.
         if (TerminalActivity.isVisible || !canPost(ctx)) return
         ensureChannels(ctx)
+        // On the lock screen only a generic line shows; the text from the terminal needs an unlocked device.
+        val publicVersion = NotificationCompat.Builder(ctx, CH_ALERTS)
+            .setSmallIcon(R.drawable.ic_stat_terminal)
+            .setContentTitle(ctx.getString(R.string.notif_public_title))
+            .setContentText(ctx.getString(R.string.notif_public_text))
+            .build()
         val n = NotificationCompat.Builder(ctx, CH_ALERTS)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
             .setSmallIcon(R.drawable.ic_stat_terminal)
             .setContentTitle(title)
             .setContentText(body)

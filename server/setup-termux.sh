@@ -31,14 +31,15 @@ proot-distro login ubuntu --bind "$SRC:/mnt/padcoding-src" -- bash -e -c '
   fi
 
   mkdir -p /opt/padcoding/public
-  cp /mnt/padcoding-src/server.js /mnt/padcoding-src/package.json /opt/padcoding/
+  cp /mnt/padcoding-src/server.js /mnt/padcoding-src/package.json /mnt/padcoding-src/package-lock.json /opt/padcoding/
   cp /mnt/padcoding-src/public/* /opt/padcoding/public/
   rm -rf /opt/padcoding/lib && cp -r /mnt/padcoding-src/lib /opt/padcoding/lib
   cd /opt/padcoding
-  npm install --foreground-scripts
+  # package-lock.json에 적힌 버전 그대로 설치합니다.
+  npm ci --omit=dev --foreground-scripts
   # node-pty는 이 기기에서 직접 빌드해야 합니다
   if [ ! -f node_modules/node-pty/build/Release/pty.node ]; then
-    (cd node_modules/node-pty && npx --yes node-gyp rebuild)
+    (cd node_modules/node-pty && npx --yes node-gyp@11 rebuild)
   fi
 
   if ! command -v claude >/dev/null && [ ! -x "$HOME/.local/bin/claude" ]; then
