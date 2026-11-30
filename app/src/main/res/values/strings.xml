@@ -28,6 +28,7 @@
     <string name="token_unreadable">토큰을 읽을 수 없습니다. 길게 눌러 수정하고 토큰을 다시 입력하세요.</string>
     <string name="notif_public_title">PadCoding</string>
     <string name="notif_public_text">새 작업 알림이 있습니다</string>
+    <string name="scan_token_restored">\"%1$s\"의 토큰을 다시 저장했습니다.</string>
     <string name="default_name_lan">내 PC</string>
     <string name="default_name_internet">내 PC (인터넷)</string>
 </resources>

@@ -14,6 +14,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -57,7 +58,11 @@ class TerminalActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         startUrl = intent.getStringExtra(EXTRA_URL) ?: run { finish(); return }
-        if (!ServerStore.cleartextAllowed(startUrl)) { finish(); return }
+        if (!ServerStore.cleartextAllowed(startUrl)) {
+            Toast.makeText(this, R.string.cleartext_refused, Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
         origin = Uri.parse(startUrl).let { "${it.scheme}://${it.authority}" }
         title = intent.getStringExtra(EXTRA_NAME) ?: getString(R.string.app_name)
         pendingSession = safeSession(intent.getStringExtra(EXTRA_SESSION))

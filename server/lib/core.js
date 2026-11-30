@@ -288,16 +288,18 @@ export function createPadServer({
       for (const ws of s.clients) if (ws.readyState === 1) ws.send(msg);
 
       // Explicit terminal notifications: OSC 9 / OSC 777, or a bare bell.
-      const osc = data.match(/\x1b\](9|777;notify);([^\x07\x1b]*)(?:\x07|\x1b\\)/);
-      // OSC 9 is also a progress report ("9;4;1;50"): that is not a message for a person.
-      const progress = osc && osc[1] === '9' && /^\d+(;|$)/.test(osc[2]);
-      if (osc && progress) { /* ignore */ } else if (osc) {
+      let notified = false;
+      for (const m of data.matchAll(/\x1b\](9|777;notify);([^\x07\x1b]*)(?:\x07|\x1b\\)/g)) {
+        // OSC 9 is also a progress report ("9;4;1;50"): that is not a message for a person.
+        if (m[1] === '9' && /^\d+(;|$)/.test(m[2])) continue;
         // Text from the terminal can be anything: strip control characters, cut it short, and say where it came from.
-        const body = osc[1] === '9' ? osc[2] : osc[2].replace(/^[^;]*;/, ''); // OSC 777 is "title;body"
+        const body = m[1] === '9' ? m[2] : m[2].replace(/^[^;]*;/, ''); // OSC 777 is "title;body"
         const text = body.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120);
         notify(s, text ? `[터미널] ${text}` : 'Claude Code 알림');
+        notified = true;
+        break;
       }
-      else if (data.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').includes('\x07')) {
+      if (!notified && data.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').includes('\x07')) {
         notify(s, s.kind === 'shell' ? '터미널에서 알림이 왔어요' : 'Claude Code가 확인을 기다리고 있어요');
       }
     });
@@ -319,7 +321,10 @@ export function createPadServer({
   timers.push(setInterval(() => {
     const now = Date.now();
     for (const s of [...sessions.values()]) {
-      if (s.exited && s.clients.size === 0 && now - (s.exitedAt || 0) > EXITED_KEEP) sessions.delete(s.id);
+      if (s.exited && s.clients.size === 0 && now - (s.exitedAt || 0) > EXITED_KEEP) {
+        sessions.delete(s.id);
+        broadcastEvent('sessions', {});
+      }
     }
   }, 60 * 1000));
 
@@ -562,6 +567,8 @@ export function createPadServer({
     let h;
     try { h = new URL(origin).host; } catch { return false; }
     if (h === req.headers.host) return true;
+    // A named tunnel may rewrite the Host header: its own public address is still this server.
+    try { if (tunnel.fixedUrl && new URL(tunnel.fixedUrl).host === h) return true; } catch {}
     const fwd = req.headers['x-forwarded-host'];
     return isLoopback(req.socket.remoteAddress) && typeof fwd === 'string' && h === fwd;
   }
@@ -633,7 +640,10 @@ export function createPadServer({
     });
     return new Promise((resolve, reject) => {
       httpServer.once('error', reject);
-      httpServer.listen(port, host, () => resolve());
+      httpServer.listen(port, host, () => {
+        tunnel.cleanLeftover(); // we hold the port now: a cloudflared left by a crashed run of ours is stale
+        resolve();
+      });
     });
   }
 

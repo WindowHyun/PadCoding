@@ -92,6 +92,14 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.scan_exists, Toast.LENGTH_SHORT).show()
             return
         }
+        // A saved server whose token could not be read: scanning its QR again puts the token back.
+        val broken = servers.indexOfFirst { it.unreadableToken != null && it.baseUrl == base }
+        if (broken >= 0) {
+            servers[broken] = servers[broken].copy(token = token, unreadableToken = null)
+            persist()
+            Toast.makeText(this, getString(R.string.scan_token_restored, servers[broken].name), Toast.LENGTH_LONG).show()
+            return
+        }
         // Internet address changed (temporary tunnels get a new URL on every start): update it.
         val idx = servers.indexOfFirst { it.token == token && it.baseUrl.startsWith("https://") == https && https }
         if (idx >= 0) {

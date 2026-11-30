@@ -92,12 +92,16 @@ export class Tunnel extends EventEmitter {
     this.wanted = true;
     if (this.proc) return;
     clearTimeout(this.retryTimer);
-    if (this.pidFile && !this.cleaned) { // only now: the port is ours, so any other PadCoding has already lost
-      this.cleaned = true;
-      killLeftover(this.pidFile);
-      killLeftover(path.join(path.dirname(this.pidFile), 'tunnel.pid')); // file name used by older versions
-    }
+    this.cleanLeftover();
     this.#spawn();
+  }
+
+  /** Once, after the server has its port: a cloudflared left over from a crashed run is stopped, even if the tunnel stays off. */
+  cleanLeftover() {
+    if (!this.pidFile || this.cleaned) return;
+    this.cleaned = true;
+    killLeftover(this.pidFile);
+    killLeftover(path.join(path.dirname(this.pidFile), 'tunnel.pid')); // file name used by older versions
   }
 
   stop() {
