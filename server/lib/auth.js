@@ -2,7 +2,10 @@
 //  - the access token (pairing secret, kept in <configDir>/token)
 //  - per-device login sessions (cookie pc_sid = "<id>.<secret>", revocable)
 //  - the TOTP secret used as a second factor for internet (tunnel) logins
-//  - brute-force protection per client IP
+//  - brute-force protection per client (IPv6 clients are grouped by /64) and for OTP overall
+//
+// Events: 'device' (login), 'blocked' (lockout), 'change' (anything the UI shows),
+//         'revoked' {id}, 'revoked-all', 'revoked-mfa' (connections of those devices must be closed).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,9 +14,12 @@ import { EventEmitter } from 'node:events';
 import { generateSecret, verifyTotp } from './totp.js';
 
 const MIN_TOKEN_LENGTH = 16;
-const MAX_FAILURES = 10;
+const MAX_FAILURES = 10;          // per client
+const MAX_OTP_FAILURES = 20;      // all clients together: stops spreading guesses over many addresses
 const FAILURE_WINDOW = 15 * 60 * 1000;
 const BLOCK_TIME = 15 * 60 * 1000;
+const DAY = 24 * 60 * 60 * 1000;
+const IDLE_LIMIT = { home: 90 * DAY, internet: 14 * DAY }; // a device unused this long has to log in again
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
@@ -21,6 +27,19 @@ function safeEqual(a, b) {
   const x = Buffer.from(String(a));
   const y = Buffer.from(String(b));
   return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+/** Counting key for a client address: IPv6 clients can switch addresses freely inside their /64. */
+export function rateKey(ip = '') {
+  ip = String(ip).trim().replace(/%.*$/, '');
+  const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+  if (mapped) return mapped[1];
+  if (!ip.includes(':') || ip.includes('.')) return ip;
+  const [head, tail] = ip.split('::');
+  const a = head ? head.split(':') : [];
+  const b = tail === undefined ? [] : tail ? tail.split(':') : [];
+  const groups = [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b];
+  return groups.slice(0, 4).map((g) => g.padStart(4, '0').toLowerCase()).join(':') + '::/64';
 }
 
 export class Auth extends EventEmitter {
@@ -33,6 +52,7 @@ export class Auth extends EventEmitter {
     this.devices = this.#load('devices.json', []);
     this.totp = this.#load('totp.json', null);
     this.failures = new Map();
+    this.otpFailures = { count: 0, first: 0, lockedUntil: 0 };
     this.cleanup = setInterval(() => this.#pruneFailures(), 60 * 1000);
     this.cleanup.unref();
   }
@@ -44,8 +64,12 @@ export class Auth extends EventEmitter {
     try { return JSON.parse(fs.readFileSync(this.#file(name), 'utf8')); } catch { return fallback; }
   }
 
+  /** Write to a temp file and rename, so a crash never leaves a half-written file. */
   #save(name, value) {
-    fs.writeFileSync(this.#file(name), JSON.stringify(value, null, 2), { mode: 0o600 });
+    const file = this.#file(name);
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, file);
   }
 
   // ---------- token ----------
@@ -73,12 +97,13 @@ export class Auth extends EventEmitter {
     return typeof t === 'string' && t.length > 0 && safeEqual(t, this.token);
   }
 
-  /** New token; every device has to pair again. */
+  /** New token; every device has to pair again and every open connection is closed. */
   rotateToken() {
     if (this.fixedToken) throw new Error('PADCODING_TOKEN으로 지정한 토큰은 여기서 바꿀 수 없습니다.');
     this.token = this.#newToken();
     this.devices = [];
     this.#save('devices.json', this.devices);
+    this.emit('revoked-all');
     this.emit('change');
     return this.token;
   }
@@ -98,6 +123,7 @@ export class Auth extends EventEmitter {
     this.devices = this.devices.filter((d) => !d.mfa);
     this.#save('devices.json', this.devices);
     const t = this.ensureTotp();
+    this.emit('revoked-mfa');
     this.emit('change');
     return t;
   }
@@ -124,12 +150,15 @@ export class Auth extends EventEmitter {
     return `${id}.${secret}`;
   }
 
+  /** The device behind a session cookie. Devices unused for too long no longer count. */
   findDevice(cookie) {
     if (typeof cookie !== 'string') return null;
     const dot = cookie.indexOf('.');
     if (dot <= 0) return null;
     const d = this.devices.find((x) => x.id === cookie.slice(0, dot));
-    return d && safeEqual(d.hash, sha256(cookie.slice(dot + 1))) ? d : null;
+    if (!d || !safeEqual(d.hash, sha256(cookie.slice(dot + 1)))) return null;
+    if (Date.now() - d.lastSeen > (d.mfa ? IDLE_LIMIT.internet : IDLE_LIMIT.home)) return null;
+    return d;
   }
 
   touch(device, ip) {
@@ -138,6 +167,10 @@ export class Auth extends EventEmitter {
     device.lastSeen = now;
     device.lastIp = ip;
     this.#save('devices.json', this.devices);
+  }
+
+  hasDevice(id) {
+    return this.devices.some((d) => d.id === id);
   }
 
   listDevices() {
@@ -149,32 +182,49 @@ export class Auth extends EventEmitter {
     this.devices = this.devices.filter((d) => d.id !== id);
     if (this.devices.length === before) return false;
     this.#save('devices.json', this.devices);
+    this.emit('revoked', { id });
     this.emit('change');
     return true;
   }
 
   // ---------- brute-force protection ----------
   isBlocked(ip) {
-    const f = this.failures.get(ip);
+    const f = this.failures.get(rateKey(ip));
     return !!f && f.blockedUntil > Date.now();
+  }
+
+  /** Too many wrong authenticator codes overall: internet logins wait, whoever asks. */
+  otpLocked() {
+    return this.otpFailures.lockedUntil > Date.now();
   }
 
   noteFailure(ip, what) {
     const now = Date.now();
-    let f = this.failures.get(ip);
+    const key = rateKey(ip);
+    let f = this.failures.get(key);
     if (!f || now - f.first > FAILURE_WINDOW) f = { count: 0, first: now, blockedUntil: 0 };
     f.count++;
-    this.failures.set(ip, f);
-    if (f.count === MAX_FAILURES) {
+    this.failures.set(key, f);
+    if (f.count >= MAX_FAILURES && f.blockedUntil <= now) {
       f.blockedUntil = now + BLOCK_TIME;
       this.emit('blocked', { ip, count: f.count, what });
+    }
+
+    if (what === 'otp') {
+      const o = this.otpFailures;
+      if (now - o.first > FAILURE_WINDOW) { o.count = 0; o.first = now; }
+      o.count++;
+      if (o.count >= MAX_OTP_FAILURES && o.lockedUntil <= now) {
+        o.lockedUntil = now + BLOCK_TIME;
+        this.emit('blocked', { ip: '여러 주소', count: o.count, what: 'otp' });
+      }
     }
   }
 
   #pruneFailures() {
     const now = Date.now();
-    for (const [ip, f] of this.failures) {
-      if (f.blockedUntil < now && now - f.first > FAILURE_WINDOW) this.failures.delete(ip);
+    for (const [key, f] of this.failures) {
+      if (f.blockedUntil < now && now - f.first > FAILURE_WINDOW) this.failures.delete(key);
     }
   }
 

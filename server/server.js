@@ -23,6 +23,7 @@ try {
     configDir: process.env.PADCODING_CONFIG_DIR || path.join(os.homedir(), '.padcoding'),
     envToken: process.env.PADCODING_TOKEN || '',
     shell: process.env.PADCODING_SHELL || '',
+    allowHeaderToken: process.env.PADCODING_ALLOW_HEADER_TOKEN === '1',
     tunnel: {
       namedToken,
       publicUrl: process.env.PADCODING_PUBLIC_URL || '',
@@ -43,14 +44,21 @@ pad.events.on('device', ({ name, ip, mfa }) =>
   console.log(`[접속] 새 기기 로그인: ${name} (${ip}${mfa ? ', 인터넷 + 2단계 인증' : ''})`));
 pad.events.on('notify', ({ name, message }) => console.log(`[알림] ${name}: ${message}`));
 
-let announcedUrl = '';
+// A bad request or socket must never take the sessions down with it.
+process.on('uncaughtException', (e) => console.error(`[오류] 처리되지 않은 예외: ${e.stack || e.message}`));
+process.on('unhandledRejection', (e) => console.error(`[오류] 처리되지 않은 거부: ${e?.stack || e}`));
+
+let announced = false;
+let announcedUrl = null;
 pad.events.on('tunnel', async ({ state, url }) => {
   if (state === 'starting') console.log('Cloudflare 터널을 여는 중...');
   if (state === 'missing') {
     console.error('\n[터널] cloudflared를 찾을 수 없습니다. 설치 후 다시 실행하세요:');
     console.error('  winget install --id Cloudflare.cloudflared\n');
   }
-  if (state !== 'running' || url === announcedUrl) return;
+  if (state !== 'running') return;
+  if (announced && url === announcedUrl) return; // an empty url (named tunnel without a public address) is announced once too
+  announced = true;
   announcedUrl = url;
   console.log('\n==================== 외부 접속 ====================');
   if (url) {

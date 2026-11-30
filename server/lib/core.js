@@ -18,6 +18,9 @@ import { otpauthUri } from './totp.js';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const IS_WIN = process.platform === 'win32';
 const MAX_BUFFER = 512 * 1024; // replay buffer per session (characters)
+const MAX_SESSIONS = 20;
+const EXITED_KEEP = 60 * 60 * 1000; // an ended session stays listed this long
+const MAX_INPUT = 256 * 1024;       // largest WebSocket message (typing and pasting only)
 
 // Claude Code is "working" while its spinner keeps redrawing. When output stops
 // for IDLE_AFTER after at least BUSY_MIN of work, it finished or wants input.
@@ -33,10 +36,15 @@ const STRIP_ENV = [
 ];
 
 // No framing by other sites (clickjacking), and never leak the URL (it may hold the token).
+const CSP = [
+  "default-src 'self'", "script-src 'self'", "connect-src 'self' ws: wss:", "img-src 'self' data:",
+  "style-src 'self' 'unsafe-inline'", "font-src 'self' data:", "object-src 'none'", "base-uri 'none'",
+  "form-action 'self'", "frame-ancestors 'none'",
+].join('; ');
 const SECURITY_HEADERS = {
   'Cache-Control': 'no-store',
   'X-Frame-Options': 'DENY',
-  'Content-Security-Policy': "frame-ancestors 'none'",
+  'Content-Security-Policy': CSP,
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
 };
@@ -54,13 +62,29 @@ const STATIC = {
 // ---------- small helpers ----------
 const isLoopback = (a = '') => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 
-/** Came in through cloudflared (the internet), not from the home network. */
-function isExternal(req) {
-  return isLoopback(req.socket.remoteAddress) && typeof req.headers['cf-connecting-ip'] === 'string';
+// Headers a reverse proxy (cloudflared, ngrok, Tailscale Funnel, nginx ...) adds. A direct connection from
+// the home network or from this device never has them.
+const PROXY_HEADERS = ['cf-connecting-ip', 'cf-ray', 'cf-visitor', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'forwarded', 'via', 'true-client-ip'];
+
+/**
+ * Came in through a tunnel or proxy (the internet) instead of straight from the home network.
+ * Fails closed: while the tunnel is switched on, every connection from this PC counts, and so does any
+ * connection from this PC that carries a proxy header, whichever proxy it is.
+ */
+function isExternal(req, tunnel) {
+  if (!isLoopback(req.socket.remoteAddress)) return false;
+  if (tunnel?.active) return true;
+  return PROXY_HEADERS.some((h) => req.headers[h] !== undefined);
 }
 
-function clientIp(req) {
-  return isExternal(req) ? req.headers['cf-connecting-ip'] : req.socket.remoteAddress || '';
+const IP_OK = /^[0-9a-f:.]{2,45}$/i;
+
+function clientIp(req, tunnel) {
+  if (!isExternal(req, tunnel)) return req.socket.remoteAddress || '';
+  const cf = req.headers['cf-connecting-ip'];
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',').pop().trim();
+  const ip = typeof cf === 'string' && cf.trim() ? cf.trim() : xff;
+  return IP_OK.test(ip) ? ip : req.socket.remoteAddress || '';
 }
 
 function isHttps(req) {
@@ -134,20 +158,46 @@ export function createPadServer({
   configDir = path.join(os.homedir(), '.padcoding'),
   envToken = '',
   shell = '',
+  allowHeaderToken = false,
   tunnel: tunnelOpts = {},
 } = {}) {
   const events = new EventEmitter();
   const auth = new Auth(configDir, { envToken });
   const tunnel = new Tunnel({ port, pidFile: path.join(configDir, 'tunnel.pid'), ...tunnelOpts });
+  const external = (req) => isExternal(req, tunnel);
+  const ipOf = (req) => clientIp(req, tunnel);
   const sessions = new Map();
   const eventClients = new Set(); // SSE responses
   let httpServer = null;
   let wss = null;
   const timers = [];
 
-  auth.on('device', (e) => events.emit('device', e));
-  auth.on('blocked', (e) => events.emit('blocked', e));
+  /** Who did what, one line each (never tokens or codes). Rotated at 512 KB. */
+  const auditFile = path.join(configDir, 'audit.log');
+  function audit(kind, text = '') {
+    const line = `${new Date().toISOString()} ${kind} ${String(text).replace(/[\r\n]+/g, ' ').slice(0, 300)}\n`;
+    try {
+      if (fs.existsSync(auditFile) && fs.statSync(auditFile).size > 512 * 1024) fs.renameSync(auditFile, auditFile + '.1');
+      fs.appendFileSync(auditFile, line, { mode: 0o600 });
+    } catch {}
+  }
+
+  auth.on('device', (e) => { audit('login', `${e.name} ${e.ip}${e.mfa ? ' internet+2fa' : ''}`); events.emit('device', e); });
+  auth.on('blocked', (e) => { audit('blocked', `${e.ip} ${e.what}`); events.emit('blocked', e); });
   auth.on('change', () => events.emit('change'));
+
+  /** Signing a device out must also end what it already has open. */
+  function dropConnections(match) {
+    for (const ws of wss?.clients ?? []) if (match(ws)) ws.terminate();
+    for (const res of [...eventClients]) {
+      if (!match(res)) continue;
+      eventClients.delete(res);
+      try { res.end(); } catch {}
+    }
+  }
+  auth.on('revoked', ({ id }) => { audit('revoked', id); dropConnections((c) => c.deviceId === id); });
+  auth.on('revoked-all', () => { audit('token-rotated'); dropConnections(() => true); });
+  auth.on('revoked-mfa', () => { audit('2fa-reset'); dropConnections((c) => c.mfa); });
   tunnel.on('state', (s) => events.emit('tunnel', { state: s, url: tunnel.url }));
   tunnel.on('url', (u) => {
     if (u) try { fs.writeFileSync(path.join(configDir, 'public-url'), u + '\n'); } catch {}
@@ -185,6 +235,7 @@ export function createPadServer({
 
   function createSession({ cwd, kind = 'claude', cols = 100, rows = 30 }) {
     if (!['claude', 'claude-continue', 'shell'].includes(kind)) throw new Error('알 수 없는 실행 종류');
+    if ([...sessions.values()].filter((x) => !x.exited).length >= MAX_SESSIONS) throw new Error(`세션은 동시에 ${MAX_SESSIONS}개까지 만들 수 있습니다`);
     cwd = path.resolve(cwd || os.homedir());
     if (!fs.statSync(cwd).isDirectory()) throw new Error('폴더가 아닙니다');
 
@@ -228,7 +279,11 @@ export function createPadServer({
 
       // Explicit terminal notifications: OSC 9 / OSC 777, or a bare bell.
       const osc = data.match(/\x1b\](?:9|777;notify);([^\x07\x1b]*)(?:\x07|\x1b\\)/);
-      if (osc) notify(s, osc[1].replace(/^[^;]*;/, '') || 'Claude Code 알림');
+      if (osc) {
+        // Text from the terminal can be anything: strip control characters, cut it short, and say where it came from.
+        const text = osc[1].replace(/^[^;]*;/, '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120);
+        notify(s, text ? `[터미널] ${text}` : 'Claude Code 알림');
+      }
       else if (data.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').includes('\x07')) {
         notify(s, s.kind === 'shell' ? '터미널에서 알림이 왔어요' : 'Claude Code가 확인을 기다리고 있어요');
       }
@@ -245,6 +300,14 @@ export function createPadServer({
     broadcastEvent('sessions', {});
     return s;
   }
+
+  // Ended sessions are listed for a while, then dropped.
+  timers.push(setInterval(() => {
+    const now = Date.now();
+    for (const s of [...sessions.values()]) {
+      if (s.exited && s.clients.size === 0 && now - s.lastActivity > EXITED_KEEP) sessions.delete(s.id);
+    }
+  }, 60 * 1000));
 
   // Spinner stopped after real work -> finished or waiting for input.
   timers.push(setInterval(() => {
@@ -301,18 +364,37 @@ export function createPadServer({
   function currentDevice(req) {
     const d = auth.findDevice(parseCookies(req).pc_sid);
     if (!d) return null;
-    if (isExternal(req) && !d.mfa) return null;
-    auth.touch(d, clientIp(req));
+    if (external(req) && !d.mfa) return null;
+    auth.touch(d, ipOf(req));
     return d;
   }
 
-  /** Scripts/tests on the home network may use the X-PadCoding-Token header. */
+  /** Scripts on the home network may use the X-PadCoding-Token header, but only when switched on (PADCODING_ALLOW_HEADER_TOKEN=1). */
+  const headerSeen = new Map();
   function headerTokenOk(req) {
     const t = req.headers['x-padcoding-token'];
-    if (typeof t !== 'string' || !t) return false;
-    if (!isExternal(req) && auth.tokenOk(t)) return true;
-    auth.noteFailure(clientIp(req), 'token');
+    if (!allowHeaderToken || typeof t !== 'string' || !t) return false;
+    const ip = ipOf(req);
+    if (!external(req) && auth.tokenOk(t)) {
+      // This path leaves no device behind, so at least say it happened.
+      const now = Date.now();
+      if (now - (headerSeen.get(ip) || 0) > 10 * 60 * 1000) {
+        headerSeen.set(ip, now);
+        auth.emit('device', { type: 'header-token', name: '스크립트 (토큰 헤더)', ip, mfa: false });
+      }
+      return true;
+    }
+    auth.noteFailure(ip, 'token');
     return false;
+  }
+
+  /** A state-changing request from another site (browser fetch/form) is refused. */
+  function crossSite(req) {
+    if (req.method === 'GET' || req.method === 'HEAD') return false;
+    const sfs = req.headers['sec-fetch-site'];
+    if (sfs && sfs !== 'same-origin' && sfs !== 'none') return true;
+    const origin = req.headers.origin;
+    return origin !== undefined && !originMatches(req, origin);
   }
 
   function sessionCookie(req, value, maxAgeDays) {
@@ -324,47 +406,53 @@ export function createPadServer({
 
   /** Token (+ OTP from the internet) -> new device session. */
   function tryLogin(req, res, { token, otp }) {
-    const ip = clientIp(req);
-    const external = isExternal(req);
+    const ip = ipOf(req);
+    const outside = external(req);
+    if (outside && auth.otpLocked()) {
+      return send(res, 429, loginPage({ error: '인증 코드가 너무 많이 틀려 인터넷 로그인을 잠시 막았습니다. 15분 뒤에 다시 시도하세요.', needOtp: true }), 'text/html; charset=utf-8');
+    }
     if (!auth.tokenOk(token)) {
       auth.noteFailure(ip, 'token');
-      return send(res, 401, loginPage({ error: '토큰이 올바르지 않습니다.', needOtp: external }), 'text/html; charset=utf-8');
+      return send(res, 401, loginPage({ error: '토큰이 올바르지 않습니다.', needOtp: outside }), 'text/html; charset=utf-8');
     }
-    if (external) {
+    if (outside) {
       if (!otp) return send(res, 200, loginPage({ needOtp: true, token }), 'text/html; charset=utf-8');
       if (!auth.checkOtp(otp)) {
         auth.noteFailure(ip, 'otp');
         return send(res, 401, loginPage({ error: '인증 코드가 올바르지 않습니다.', needOtp: true, token }), 'text/html; charset=utf-8');
       }
     }
-    const cookie = auth.createDevice({ name: deviceName(req.headers['user-agent']), ip, mfa: external });
-    res.writeHead(303, { ...SECURITY_HEADERS, 'Set-Cookie': sessionCookie(req, cookie, external ? 30 : 180), Location: '/' });
+    const cookie = auth.createDevice({ name: deviceName(req.headers['user-agent']), ip, mfa: outside });
+    res.writeHead(303, { ...SECURITY_HEADERS, 'Set-Cookie': sessionCookie(req, cookie, outside ? 14 : 90), Location: '/' });
     res.end();
   }
 
   // ---------- http ----------
   async function handle(req, res) {
     const url = new URL(req.url, 'http://localhost');
-    const ip = clientIp(req);
-    if (auth.isBlocked(ip)) {
+    const ip = ipOf(req);
+    if (crossSite(req)) return send(res, 403, { error: '다른 사이트에서 보낸 요청은 받지 않습니다' });
+    // Someone who is already signed in is never locked out by what others do from the same address.
+    const device = currentDevice(req);
+    if (!device && auth.isBlocked(ip)) {
       return send(res, 429, '잘못된 토큰이나 인증 코드가 너무 많이 입력되어 잠시 차단되었습니다. 15분 뒤에 다시 시도하세요.', 'text/plain; charset=utf-8');
     }
 
     // Login: GET /?token=... (what the app opens) or the login form (POST /login).
+    // The authenticator code is only taken from the form, so it never ends up in a URL.
     if (url.pathname === '/login' && req.method === 'POST') {
       const form = new URLSearchParams(await readBody(req, 4096));
       return tryLogin(req, res, { token: form.get('token') || '', otp: form.get('otp') || '' });
     }
-    const device = currentDevice(req);
     if (url.pathname === '/' && req.method === 'GET' && url.searchParams.has('token')) {
       if (device) { res.writeHead(303, { ...SECURITY_HEADERS, Location: '/' }); return res.end(); }
-      return tryLogin(req, res, { token: url.searchParams.get('token'), otp: url.searchParams.get('otp') });
+      return tryLogin(req, res, { token: url.searchParams.get('token'), otp: '' });
     }
 
     if (!device && !headerTokenOk(req)) {
       const stale = parseCookies(req).pc_sid || parseCookies(req).pc_token ? { 'Set-Cookie': clearCookies } : {};
       if (url.pathname === '/') {
-        return send(res, 401, loginPage({ needOtp: isExternal(req) }), 'text/html; charset=utf-8', stale);
+        return send(res, 401, loginPage({ needOtp: external(req) }), 'text/html; charset=utf-8', stale);
       }
       return send(res, 401, { error: '로그인이 필요합니다' }, undefined, stale);
     }
@@ -375,7 +463,7 @@ export function createPadServer({
     }
 
     if (url.pathname === '/api/info' && req.method === 'GET') {
-      return send(res, 200, { hostname: os.hostname(), platform: process.platform, home: os.homedir(), external: isExternal(req), now: Date.now() });
+      return send(res, 200, { hostname: os.hostname(), platform: process.platform, home: os.homedir(), external: external(req), now: Date.now() });
     }
 
     if (url.pathname === '/api/dirs' && req.method === 'GET') {
@@ -389,8 +477,12 @@ export function createPadServer({
     }
 
     if (url.pathname === '/api/sessions' && req.method === 'POST') {
-      try { return send(res, 200, sessionInfo(createSession(JSON.parse((await readBody(req)) || '{}')))); }
-      catch (e) { return send(res, 400, { error: e.message }); }
+      if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'JSON으로 보내야 합니다' });
+      try {
+        const s = createSession(JSON.parse((await readBody(req)) || '{}'));
+        audit('session', `${device?.name || 'script'} ${s.kind} ${s.cwd}`);
+        return send(res, 200, sessionInfo(s));
+      } catch (e) { return send(res, 400, { error: e.message }); }
     }
 
     let m = url.pathname.match(/^\/api\/sessions\/([0-9a-f]+)$/);
@@ -420,6 +512,8 @@ export function createPadServer({
     if (url.pathname === '/api/events' && req.method === 'GET') {
       res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/event-stream; charset=utf-8', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
       res.write(': connected\n\n');
+      res.deviceId = device?.id ?? null;
+      res.mfa = !!device?.mfa;
       eventClients.add(res);
       req.on('close', () => eventClients.delete(res));
       return;
@@ -432,9 +526,8 @@ export function createPadServer({
   timers.push(setInterval(() => { for (const res of eventClients) res.write(': ping\n\n'); }, 25000));
 
   // ---------- websocket ----------
-  function sameOrigin(req) {
-    const origin = req.headers.origin;
-    if (!origin || origin === 'null') return true;
+  /** Origin header of a browser request against our own address. "null" (sandboxed pages, files) never matches. */
+  function originMatches(req, origin) {
     let h;
     try { h = new URL(origin).host; } catch { return false; }
     if (h === req.headers.host) return true;
@@ -442,9 +535,18 @@ export function createPadServer({
     return isLoopback(req.socket.remoteAddress) && typeof fwd === 'string' && h === fwd;
   }
 
-  function attach(ws, s) {
+  /** Browsers always send Origin on WebSockets; scripts and the app's own clients may send none. */
+  function sameOrigin(req) {
+    const origin = req.headers.origin;
+    return origin === undefined || originMatches(req, origin);
+  }
+
+  function attach(ws, s, device) {
+    ws.deviceId = device?.id ?? null;
+    ws.mfa = !!device?.mfa;
     ws.isAlive = true;
     ws.on('pong', () => (ws.isAlive = true));
+    ws.on('error', () => {}); // a bad frame must end that connection, never the server
     s.clients.add(ws);
     ws.send(JSON.stringify({ t: 'o', d: s.chunks.join('') }));
     if (s.exited) ws.send(JSON.stringify({ t: 'x', code: s.exitCode }));
@@ -466,6 +568,7 @@ export function createPadServer({
   timers.push(setInterval(() => {
     if (!wss) return;
     for (const ws of wss.clients) {
+      if (ws.deviceId && !auth.hasDevice(ws.deviceId)) { ws.terminate(); continue; }
       if (!ws.isAlive) { ws.terminate(); continue; }
       ws.isAlive = false;
       ws.ping();
@@ -480,19 +583,21 @@ export function createPadServer({
         if (!res.headersSent) send(res, 500, { error: String(e.message || e) });
       });
     });
-    wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+    httpServer.on('clientError', (_e, socket) => { try { socket.destroy(); } catch {} });
+    wss = new WebSocketServer({ noServer: true, maxPayload: MAX_INPUT });
     httpServer.on('upgrade', (req, socket, head) => {
       const url = new URL(req.url, 'http://localhost');
-      if (auth.isBlocked(clientIp(req))) {
+      const device = currentDevice(req);
+      if (!device && auth.isBlocked(ipOf(req))) {
         socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
         return socket.destroy();
       }
       const s = sessions.get(url.searchParams.get('session'));
-      if (url.pathname !== '/ws' || !(currentDevice(req) || headerTokenOk(req)) || !sameOrigin(req) || !s) {
+      if (url.pathname !== '/ws' || !(device || headerTokenOk(req)) || !sameOrigin(req) || !s) {
         socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
         return socket.destroy();
       }
-      wss.handleUpgrade(req, socket, head, (ws) => attach(ws, s));
+      wss.handleUpgrade(req, socket, head, (ws) => attach(ws, s, device));
     });
     return new Promise((resolve, reject) => {
       httpServer.once('error', reject);
@@ -502,6 +607,7 @@ export function createPadServer({
 
   function stop() {
     tunnel.stop();
+    dropConnections(() => true);
     for (const t of timers) clearInterval(t);
     for (const s of sessions.values()) try { s.pty.kill(); } catch {}
     for (const res of eventClients) try { res.end(); } catch {}

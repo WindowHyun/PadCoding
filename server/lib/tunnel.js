@@ -16,19 +16,28 @@ export function findCloudflared(explicit) {
     ? [
         'C:\\Program Files (x86)\\cloudflared\\cloudflared.exe',
         'C:\\Program Files\\cloudflared\\cloudflared.exe',
-        `${process.env.LOCALAPPDATA}\\Microsoft\\WinGet\\Links\\cloudflared.exe`,
+        process.env.LOCALAPPDATA && `${process.env.LOCALAPPDATA}\\Microsoft\\WinGet\\Links\\cloudflared.exe`,
       ]
     : ['/usr/local/bin/cloudflared', '/usr/bin/cloudflared'];
   return known.find((p) => p && fs.existsSync(p)) || 'cloudflared';
 }
 
+const alive = (pid) => {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+};
+
 /**
  * If PadCoding was killed hard last time, its cloudflared may still be running.
- * Stop it, but only if that PID still belongs to a cloudflared process.
+ * The pid file holds "<cloudflared pid> <owner pid>". Only a cloudflared whose owner is gone
+ * is stopped, and only if that PID still belongs to a cloudflared process.
  */
 function killLeftover(pidFile) {
   let pid;
-  try { pid = Number(fs.readFileSync(pidFile, 'utf8').trim()); } catch { return; }
+  let owner = 0;
+  try {
+    [pid, owner = 0] = fs.readFileSync(pidFile, 'utf8').trim().split(/\s+/).map(Number);
+  } catch { return; }
+  if (owner && owner !== process.pid && alive(owner)) return; // another PadCoding is using it
   try { fs.unlinkSync(pidFile); } catch {}
   if (!Number.isInteger(pid) || pid <= 0) return;
   try {
@@ -47,11 +56,11 @@ export class Tunnel extends EventEmitter {
   constructor({ port, namedToken = '', publicUrl = '', cloudflared, pidFile = '' } = {}) {
     super();
     this.pidFile = pidFile;
-    if (pidFile) killLeftover(pidFile);
+    this.cleaned = false;
     this.port = port;
     this.namedToken = namedToken;
     this.fixedUrl = publicUrl.replace(/\/+$/, '');
-    this.bin = findCloudflared(cloudflared);
+    this.explicitBin = cloudflared || '';
     this.proc = null;
     this.wanted = false;
     this.state = 'stopped';
@@ -60,6 +69,12 @@ export class Tunnel extends EventEmitter {
   }
 
   get isNamed() { return !!this.namedToken; }
+
+  /** The tunnel is switched on (running, starting or retrying). Everything it carries counts as internet traffic. */
+  get active() { return this.wanted; }
+
+  /** Looked up on every start, so a cloudflared installed while PadCoding runs is found. */
+  get bin() { return findCloudflared(this.explicitBin); }
 
   /** Switch between quick and named tunnel; restarts it if it is running. */
   configure({ namedToken = '', publicUrl = '' } = {}) {
@@ -82,6 +97,10 @@ export class Tunnel extends EventEmitter {
     this.wanted = true;
     if (this.proc) return;
     clearTimeout(this.retryTimer);
+    if (this.pidFile && !this.cleaned) { // only now: the port is ours, so any other PadCoding has already lost
+      this.cleaned = true;
+      killLeftover(this.pidFile);
+    }
     this.#spawn();
   }
 
@@ -108,21 +127,26 @@ export class Tunnel extends EventEmitter {
     this.url = '';
     const proc = spawn(this.bin, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     this.proc = proc;
-    if (this.pidFile && proc.pid) try { fs.writeFileSync(this.pidFile, String(proc.pid)); } catch {}
+    if (this.pidFile && proc.pid) try { fs.writeFileSync(this.pidFile, `${proc.pid} ${process.pid}`); } catch {}
     const recent = [];
 
     const onData = (buf) => {
+      if (this.proc !== proc) return; // output of a tunnel that was already replaced
       const text = buf.toString();
       for (const raw of text.split('\n')) {
         const line = raw.trim().replace(/^\S+Z\s+/, '');
         if (!line) continue;
         recent.push(line);
         if (recent.length > 4) recent.shift();
-        if (/\bERR\b/.test(line) && !/Cannot determine default/.test(line)) this.emit('log', line);
+        const isError = /\bERR\b/.test(line);
+        if (isError && !/Cannot determine default/.test(line)) this.emit('log', line);
+        // The address only counts when it is announced, never when an error line mentions a cloudflare host.
+        if (!isError && !this.isNamed && !this.url) {
+          const m = line.match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/);
+          if (m) this.#announce(m[0]);
+        }
+        if (!isError && this.isNamed && !this.url && /Registered tunnel connection/.test(line)) this.#announce(this.fixedUrl || 'connected');
       }
-      const m = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
-      if (m && !this.url) this.#announce(m[0]);
-      if (this.isNamed && !this.url && /Registered tunnel connection/.test(text)) this.#announce(this.fixedUrl || 'connected');
     };
     proc.stdout.on('data', onData);
     proc.stderr.on('data', onData);
