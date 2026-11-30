@@ -34,6 +34,7 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', () => { if (ready) showWindow(); else wantWindow = true; });
   app.on('before-quit', () => { quitting = true; });
+  app.on('will-quit', () => { try { pad?.stop(); } catch {} }); // every way out ends the shells and the tunnel
   app.whenReady().then(() => main().catch(fail));
 }
 

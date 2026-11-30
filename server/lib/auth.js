@@ -74,8 +74,15 @@ export class Auth extends EventEmitter {
   #save(name, value) {
     const file = this.#file(name);
     const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, file);
+    const text = JSON.stringify(value, null, 2);
+    fs.writeFileSync(tmp, text, { mode: 0o600 });
+    try {
+      fs.renameSync(tmp, file);
+    } catch {
+      // Windows can refuse to replace a file a virus scanner is looking at: write in place instead.
+      try { fs.unlinkSync(tmp); } catch {}
+      fs.writeFileSync(file, text, { mode: 0o600 });
+    }
   }
 
   // ---------- token ----------

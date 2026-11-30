@@ -66,7 +66,7 @@
 - **고정 주소 (권장)**: Cloudflare 계정과 Cloudflare에 연결된 도메인이 필요합니다.
   1. Cloudflare 대시보드 → Zero Trust → Networks → Tunnels → **Create a tunnel** (Cloudflared)에서 터널을 만들고 토큰을 복사합니다.
   2. 같은 터널의 **Public Hostname**에 `pad.내도메인.com` → Service `HTTP` / `localhost:7681`을 추가합니다. 주소는 꼭 `localhost`(또는 `127.0.0.1`)로 적으세요. PC의 집 네트워크 주소로 적으면 모든 인터넷 접속이 그 주소 하나로 집계되어 로그인 잠금이 한꺼번에 걸립니다.
-  3. 트레이 앱의 **인터넷 접속 → 고정 주소 사용하기**에 토큰과 주소를 넣고 저장합니다. 토큰은 Windows 암호화(DPAPI)로 저장됩니다. 두 칸을 모두 비우고 저장하면 임시 주소로 돌아갑니다.
+  3. 트레이 앱의 **인터넷 접속 → 고정 주소 사용하기**에 토큰과 주소를 넣고 저장합니다. 토큰은 Windows 암호화(DPAPI)로 저장됩니다. 임시 주소로 돌아가려면 **임시 주소로 돌아가기** 버튼을 누르세요(토큰 칸을 비워 두고 저장하면 저장된 토큰을 그대로 씁니다).
 
 ### 외부에서 접속 (Tailscale, 대안)
 공개 주소 없이 내 기기끼리만 연결하려면 PC와 태블릿에 [Tailscale](https://tailscale.com)을 설치하고 같은 계정으로 로그인하세요. 트레이 앱의 **태블릿 연결** 탭에 Tailscale QR이 따로 나옵니다.

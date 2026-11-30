@@ -181,8 +181,9 @@ export class Tunnel extends EventEmitter {
         this.wanted = false;
         this.#setState('missing');
       } else {
-        this.emit('log', `cloudflared 실행 실패: ${e.message}`);
+        this.emit('log', `cloudflared 실행 실패: ${e.message}. 10초 뒤 다시 시도합니다.`);
         this.#setState('error');
+        this.retryTimer = setTimeout(() => { if (this.wanted && !this.proc) this.#spawn(); }, 10000);
       }
     });
 

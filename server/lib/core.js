@@ -573,7 +573,7 @@ export function createPadServer({
     try { h = new URL(origin).host; } catch { return false; }
     if (h === req.headers.host) return true;
     // A named tunnel may rewrite the Host header: its own public address is still this server.
-    try { if (tunnel.fixedUrl && new URL(tunnel.fixedUrl).host === h) return true; } catch {}
+    try { if (tunnel.isNamed && tunnel.fixedUrl && new URL(tunnel.fixedUrl).host === h) return true; } catch {}
     const fwd = req.headers['x-forwarded-host'];
     return isLoopback(req.socket.remoteAddress) && typeof fwd === 'string' && h === fwd;
   }
