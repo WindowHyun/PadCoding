@@ -144,7 +144,7 @@ ${token
 ${needOtp
     ? `<label for="otp">인증 앱의 6자리 코드</label>
 <input id="otp" name="otp" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autofocus autocomplete="one-time-code" style="${field};letter-spacing:4px;font-size:22px">
-<small style="color:#999">인터넷으로 접속할 때는 2단계 인증이 필요합니다. PC의 PadCoding에서 인증 앱을 설정하세요.</small>`
+<small style="color:#999">인터넷으로 접속할 때, 또는 이 PC에서 인터넷 접속을 켜 둔 동안에는 2단계 인증이 필요합니다. PC의 PadCoding에서 인증 앱을 설정하세요.</small>`
     : ''}
 <button style="padding:12px;font-size:16px;border-radius:8px;border:0;background:#d97757;color:#fff">접속</button>
 ${token ? '' : '<small style="color:#999">토큰은 PC의 PadCoding 창(또는 ~/.padcoding/token)에 있습니다.</small>'}
@@ -371,16 +371,16 @@ export function createPadServer({
   }
 
   /** Scripts on the home network may use the X-PadCoding-Token header, but only when switched on (PADCODING_ALLOW_HEADER_TOKEN=1). */
-  const headerSeen = new Map();
+  const headerSeen = new Set();
   function headerTokenOk(req) {
     const t = req.headers['x-padcoding-token'];
     if (!allowHeaderToken || typeof t !== 'string' || !t) return false;
     const ip = ipOf(req);
     if (!external(req) && auth.tokenOk(t)) {
-      // This path leaves no device behind, so at least say it happened.
-      const now = Date.now();
-      if (now - (headerSeen.get(ip) || 0) > 10 * 60 * 1000) {
-        headerSeen.set(ip, now);
+      // This path leaves no device behind, so say so the first time an address uses it.
+      if (!headerSeen.has(ip)) {
+        headerSeen.add(ip);
+        if (headerSeen.size > 200) headerSeen.delete(headerSeen.values().next().value);
         auth.emit('device', { type: 'header-token', name: '스크립트 (토큰 헤더)', ip, mfa: false });
       }
       return true;
@@ -524,7 +524,12 @@ export function createPadServer({
   }
 
   // Keep event streams alive through proxies (Cloudflare drops idle connections after ~100s).
-  timers.push(setInterval(() => { for (const res of eventClients) res.write(': ping\n\n'); }, 25000));
+  timers.push(setInterval(() => {
+    for (const res of eventClients) {
+      res.write(': ping\n\n');
+      if (res.deviceId) auth.keepAlive(res.deviceId);
+    }
+  }, 25000));
 
   // ---------- websocket ----------
   /** Origin header of a browser request against our own address. "null" (sandboxed pages, files) never matches. */
@@ -570,6 +575,7 @@ export function createPadServer({
     if (!wss) return;
     for (const ws of wss.clients) {
       if (ws.deviceId && !auth.hasDevice(ws.deviceId)) { ws.terminate(); continue; }
+      if (ws.deviceId) auth.keepAlive(ws.deviceId);
       if (!ws.isAlive) { ws.terminate(); continue; }
       ws.isAlive = false;
       ws.ping();

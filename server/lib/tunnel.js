@@ -33,7 +33,10 @@ function looksLikePadCoding(pid) {
       const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
       return /^"(node|electron|padcoding)\.exe"/i.test(out.trim());
     }
-    return /node|electron|padcoding/i.test(fs.readFileSync(`/proc/${pid}/comm`, 'utf8'));
+    let comm;
+    try { comm = fs.readFileSync(`/proc/${pid}/comm`, 'utf8'); } // Linux
+    catch { comm = execFileSync('ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8' }); } // macOS and others
+    return /node|electron|padcoding/i.test(comm);
   } catch { return true; } // cannot tell: assume it is, and leave the other cloudflared alone
 }
 

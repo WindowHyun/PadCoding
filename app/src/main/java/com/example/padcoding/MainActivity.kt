@@ -149,7 +149,9 @@ class MainActivity : AppCompatActivity() {
                 }
                 val finalToken = urlToken ?: token.text.toString().trim()
                 val finalName = name.text.toString().trim().ifEmpty { base.substringAfter("://") }
-                val server = Server(existing?.id ?: java.util.UUID.randomUUID().toString(), finalName, base, finalToken)
+                // Renaming a server whose token could not be read must not erase the stored token.
+                val keepUnreadable = if (finalToken.isEmpty()) existing?.unreadableToken else null
+                val server = Server(existing?.id ?: java.util.UUID.randomUUID().toString(), finalName, base, finalToken, keepUnreadable)
                 val idx = servers.indexOfFirst { it.id == server.id }
                 if (idx >= 0) servers[idx] = server else servers.add(server)
                 persist()

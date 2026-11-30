@@ -122,6 +122,7 @@ async function main() {
   });
   // Tunnel problems (wrong token, rate limit ...) are shown in the Internet tab.
   pad.events.on('log', (line) => {
+    if (!String(line).startsWith('[터널]')) return;
     recentLogs.push(String(line).replace(/[A-Za-z0-9_\-]{40,}/g, '…').slice(0, 300));
     if (recentLogs.length > 6) recentLogs.shift();
     pushState();
@@ -243,6 +244,7 @@ function setInternet(on) {
   settings.internet = on;
   saveSettings();
   if (on) pad.tunnel.start(); else pad.tunnel.stop();
+  lastTray = ''; // Electron already flipped the menu's checkbox; rebuild it so it shows the real state
   updateTray();
   pushState();
 }

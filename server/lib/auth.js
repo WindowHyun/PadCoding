@@ -172,6 +172,14 @@ export class Auth extends EventEmitter {
     this.#save('devices.json', this.devices);
   }
 
+  /** An open connection keeps its device "in use", so an attached tablet is never expired mid-session. */
+  keepAlive(id) {
+    const d = this.devices.find((x) => x.id === id);
+    if (!d || Date.now() - d.lastSeen < 60 * 1000) return;
+    d.lastSeen = Date.now();
+    this.#save('devices.json', this.devices);
+  }
+
   hasDevice(id) {
     return this.devices.some((d) => d.id === id);
   }
@@ -227,10 +235,11 @@ export class Auth extends EventEmitter {
   /** Devices unused past their limit can no longer log in; drop them from the file and the device list. */
   #pruneDevices() {
     const now = Date.now();
-    const keep = this.devices.filter((d) => now - d.lastSeen <= (d.mfa ? IDLE_LIMIT.internet : IDLE_LIMIT.home));
-    if (keep.length === this.devices.length) return;
-    this.devices = keep;
+    const expired = this.devices.filter((d) => now - d.lastSeen > (d.mfa ? IDLE_LIMIT.internet : IDLE_LIMIT.home));
+    if (!expired.length) return;
+    this.devices = this.devices.filter((d) => !expired.includes(d));
     this.#save('devices.json', this.devices);
+    for (const d of expired) this.emit('revoked', { id: d.id });
     this.emit('change');
   }
 
