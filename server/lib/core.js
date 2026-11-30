@@ -20,6 +20,7 @@ const IS_WIN = process.platform === 'win32';
 const MAX_BUFFER = 512 * 1024; // replay buffer per session (characters)
 const MAX_SESSIONS = 20;
 const EXITED_KEEP = 60 * 60 * 1000; // an ended session stays listed this long
+const EXITED_LIMIT = 24 * 60 * 60 * 1000; // ...and is dropped after this even if a screen still shows it
 const MAX_INPUT = 256 * 1024;       // largest WebSocket message (typing and pasting only)
 
 // Claude Code is "working" while its spinner keeps redrawing. When output stops
@@ -290,8 +291,8 @@ export function createPadServer({
       // Explicit terminal notifications: OSC 9 / OSC 777, or a bare bell.
       let notified = false;
       for (const m of data.matchAll(/\x1b\](9|777;notify);([^\x07\x1b]*)(?:\x07|\x1b\\)/g)) {
-        // OSC 9 is also a progress report ("9;4;1;50"): that is not a message for a person.
-        if (m[1] === '9' && /^\d+(;|$)/.test(m[2])) continue;
+        // OSC 9;4 is a progress report ("9;4;1;50", ConEmu/Windows Terminal): that is not a message for a person.
+        if (m[1] === '9' && /^4(;|$)/.test(m[2])) continue;
         // Text from the terminal can be anything: strip control characters, cut it short, and say where it came from.
         const body = m[1] === '9' ? m[2] : m[2].replace(/^[^;]*;/, ''); // OSC 777 is "title;body"
         const text = body.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120);
@@ -321,7 +322,9 @@ export function createPadServer({
   timers.push(setInterval(() => {
     const now = Date.now();
     for (const s of [...sessions.values()]) {
-      if (s.exited && s.clients.size === 0 && now - (s.exitedAt || 0) > EXITED_KEEP) {
+      const gone = s.exited && ((s.clients.size === 0 && now - (s.exitedAt || 0) > EXITED_KEEP) || now - (s.exitedAt || 0) > EXITED_LIMIT);
+      if (gone) {
+        for (const ws of s.clients) try { ws.close(4000, 'session closed'); } catch {}
         sessions.delete(s.id);
         broadcastEvent('sessions', {});
       }

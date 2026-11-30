@@ -42,7 +42,7 @@ if (!app.requestSingleInstanceLock()) {
 // five in ten minutes means something is really wrong, and the app stops.
 const crashes = [];
 process.on('uncaughtException', (e) => {
-  try { fs.appendFileSync(path.join(CONFIG_DIR, 'error.log'), `${new Date().toISOString()} ${e?.stack || e}\n`, { mode: 0o600 }); } catch {}
+  try { fs.mkdirSync(CONFIG_DIR, { recursive: true }); fs.appendFileSync(path.join(CONFIG_DIR, 'error.log'), `${new Date().toISOString()} ${e?.stack || e}\n`, { mode: 0o600 }); } catch {}
   const now = Date.now();
   crashes.push(now);
   while (crashes.length && now - crashes[0] > 10 * 60 * 1000) crashes.shift();

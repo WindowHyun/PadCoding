@@ -93,13 +93,9 @@ class MainActivity : AppCompatActivity() {
             return
         }
         // A saved server whose token could not be read: scanning its QR again puts the token back.
-        // (a temporary tunnel address changes on every start, so with a single unreadable internet entry the address is taken over too)
-        val unreadable = servers.indices.filter { servers[it].unreadableToken != null }
-        val broken = unreadable.firstOrNull { servers[it].baseUrl == base }
-            ?: unreadable.singleOrNull()?.takeIf { https && servers[it].baseUrl.startsWith("https://") }
-            ?: -1
+        val broken = servers.indexOfFirst { it.unreadableToken != null && it.baseUrl == base }
         if (broken >= 0) {
-            servers[broken] = servers[broken].copy(baseUrl = base, token = token, unreadableToken = null)
+            servers[broken] = servers[broken].copy(token = token, unreadableToken = null)
             persist()
             Toast.makeText(this, getString(R.string.scan_token_restored, servers[broken].name), Toast.LENGTH_LONG).show()
             return
