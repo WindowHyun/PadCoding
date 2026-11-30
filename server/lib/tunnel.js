@@ -26,6 +26,17 @@ const alive = (pid) => {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 };
 
+/** A PID that is alive is only "the other PadCoding" if it still looks like one (PIDs get reused after a crash). */
+function looksLikePadCoding(pid) {
+  try {
+    if (IS_WIN) {
+      const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
+      return /^"(node|electron|padcoding)\.exe"/i.test(out.trim());
+    }
+    return /node|electron|padcoding/i.test(fs.readFileSync(`/proc/${pid}/comm`, 'utf8'));
+  } catch { return true; } // cannot tell: assume it is, and leave the other cloudflared alone
+}
+
 /**
  * If PadCoding was killed hard last time, its cloudflared may still be running.
  * The pid file holds "<cloudflared pid> <owner pid>". Only a cloudflared whose owner is gone
@@ -37,7 +48,7 @@ function killLeftover(pidFile) {
   try {
     [pid, owner = 0] = fs.readFileSync(pidFile, 'utf8').trim().split(/\s+/).map(Number);
   } catch { return; }
-  if (owner && owner !== process.pid && alive(owner)) return; // another PadCoding is using it
+  if (owner && owner !== process.pid && alive(owner) && looksLikePadCoding(owner)) return; // another PadCoding is using it
   try { fs.unlinkSync(pidFile); } catch {}
   if (!Number.isInteger(pid) || pid <= 0) return;
   try {

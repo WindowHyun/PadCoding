@@ -290,6 +290,7 @@ export function createPadServer({
     });
     p.onExit(({ exitCode }) => {
       s.exited = true;
+      s.exitedAt = Date.now();
       s.exitCode = exitCode;
       const msg = JSON.stringify({ t: 'x', code: exitCode });
       for (const ws of s.clients) if (ws.readyState === 1) ws.send(msg);
@@ -305,7 +306,7 @@ export function createPadServer({
   timers.push(setInterval(() => {
     const now = Date.now();
     for (const s of [...sessions.values()]) {
-      if (s.exited && s.clients.size === 0 && now - s.lastActivity > EXITED_KEEP) sessions.delete(s.id);
+      if (s.exited && s.clients.size === 0 && now - (s.exitedAt || 0) > EXITED_KEEP) sessions.delete(s.id);
     }
   }, 60 * 1000));
 

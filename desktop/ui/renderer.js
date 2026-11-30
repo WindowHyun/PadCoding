@@ -149,9 +149,12 @@ $('#reset-tunnel').onclick = async () => {
 $('#save-tunnel').onclick = async () => {
   try {
     const tok = $('#named-token').value;
-    await window.pad.saveTunnel({ namedToken: tok || undefined, publicUrl: $('#public-url').value });
+    const url = $('#public-url').value.trim();
+    await window.pad.saveTunnel({ namedToken: tok || undefined, publicUrl: url });
     $('#named-token').value = '';
-    $('#tunnel-msg').textContent = '저장했습니다.';
+    $('#tunnel-msg').textContent = !url && (tok || (state && state.internet.named))
+      ? '저장했습니다. 고정 주소가 비어 있어 접속 QR을 만들 수 없습니다. 임시 주소를 쓰려면 “임시 주소로 돌아가기”를 누르세요.'
+      : '저장했습니다.';
   } catch (e) {
     $('#tunnel-msg').textContent = String(e.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   }

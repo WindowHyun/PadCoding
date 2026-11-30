@@ -381,6 +381,9 @@ function registerIpc() {
     settings.publicUrl = url;
     saveSettings();
     pad.tunnel.configure({ namedToken: readNamedToken(), publicUrl: settings.publicUrl });
+    // The switch was on but the tunnel could not start (token unreadable): the new settings may fix that.
+    if (settings.internet && !tokenLost && !pad.tunnel.active) pad.tunnel.start();
+    updateTray();
     pushState();
   });
 

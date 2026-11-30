@@ -34,7 +34,10 @@ export function rateKey(ip = '') {
   ip = String(ip).trim().replace(/%.*$/, '');
   const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
   if (mapped) return mapped[1];
-  if (!ip.includes(':') || ip.includes('.')) return ip;
+  if (!ip.includes(':')) return ip;
+  // An IPv4 tail (64:ff9b::1.2.3.4) is just the last 32 bits: write it as two hex groups first.
+  ip = ip.replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_m, a, b, c, d) =>
+    ((a << 8) | b).toString(16) + ':' + ((c << 8) | d).toString(16));
   const [head, tail] = ip.split('::');
   const a = head ? head.split(':') : [];
   const b = tail === undefined ? [] : tail ? tail.split(':') : [];
@@ -53,7 +56,7 @@ export class Auth extends EventEmitter {
     this.totp = this.#load('totp.json', null);
     this.failures = new Map();
     this.otpFailures = { count: 0, first: 0, lockedUntil: 0 };
-    this.cleanup = setInterval(() => this.#pruneFailures(), 60 * 1000);
+    this.cleanup = setInterval(() => { this.#pruneFailures(); this.#pruneDevices(); }, 60 * 1000);
     this.cleanup.unref();
   }
 
@@ -219,6 +222,16 @@ export class Auth extends EventEmitter {
         this.emit('blocked', { ip: '여러 주소', count: o.count, what: 'otp' });
       }
     }
+  }
+
+  /** Devices unused past their limit can no longer log in; drop them from the file and the device list. */
+  #pruneDevices() {
+    const now = Date.now();
+    const keep = this.devices.filter((d) => now - d.lastSeen <= (d.mfa ? IDLE_LIMIT.internet : IDLE_LIMIT.home));
+    if (keep.length === this.devices.length) return;
+    this.devices = keep;
+    this.#save('devices.json', this.devices);
+    this.emit('change');
   }
 
   #pruneFailures() {

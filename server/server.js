@@ -45,7 +45,15 @@ pad.events.on('device', ({ name, ip, mfa }) =>
 pad.events.on('notify', ({ name, message }) => console.log(`[알림] ${name}: ${message}`));
 
 // A bad request or socket must never take the sessions down with it.
-process.on('uncaughtException', (e) => console.error(`[오류] 처리되지 않은 예외: ${e.stack || e.message}`));
+// Sessions are worth keeping alive through one-off errors, but a loop of them means something is broken: stop.
+const crashes = [];
+process.on('uncaughtException', (e) => {
+  console.error(`[오류] 처리되지 않은 예외: ${e.stack || e.message}`);
+  const now = Date.now();
+  crashes.push(now);
+  while (crashes.length && now - crashes[0] > 10 * 60 * 1000) crashes.shift();
+  if (crashes.length >= 5) { console.error('[오류] 10분 안에 5번 반복되어 서버를 종료합니다.'); process.exit(1); }
+});
 process.on('unhandledRejection', (e) => console.error(`[오류] 처리되지 않은 거부: ${e?.stack || e}`));
 
 let announced = false;

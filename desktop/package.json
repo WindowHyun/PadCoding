@@ -7,10 +7,10 @@
   "type": "module",
   "main": "main.js",
   "scripts": {
-    "prestart": "npm --prefix ../server ci",
+    "prestart": "node scripts/check-server-deps.mjs",
     "start": "electron .",
     "icons": "node scripts/make-icons.mjs",
-    "predist": "node scripts/check-server-deps.mjs",
+    "predist": "node scripts/check-server-deps.mjs --prod",
     "dist": "electron-builder --win nsis"
   },
   "devDependencies": {
