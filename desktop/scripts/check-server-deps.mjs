@@ -13,6 +13,15 @@ const needed = ['qrcode', 'ws', 'node-pty', '@xterm/xterm', '@xterm/addon-fit', 
 const missing = () => needed.filter((m) => !fs.existsSync(path.join(server, 'node_modules', ...m.split('/'))));
 const prod = process.argv.includes('--prod');
 
+/** An install that cannot be done (offline, folder in use) is only fatal if there is nothing usable already. */
+function giveUp(message) {
+  if (missing().length) {
+    console.error(message);
+    process.exit(1);
+  }
+  console.warn(`${message} 이미 설치된 server/node_modules를 그대로 씁니다.`);
+}
+
 function install() {
   const tmp = path.join(server, '.deps-tmp');
   fs.rmSync(tmp, { recursive: true, force: true });
@@ -21,8 +30,7 @@ function install() {
   const r = spawnSync('npm', ['ci', '--no-audit', '--no-fund', ...(prod ? ['--omit=dev'] : [])], { cwd: tmp, stdio: 'inherit', shell: process.platform === 'win32' });
   if (r.status !== 0) {
     fs.rmSync(tmp, { recursive: true, force: true });
-    console.error('server 의존성을 설치하지 못했습니다. 기존 server/node_modules는 그대로 두었습니다.');
-    process.exit(1);
+    return giveUp('server 의존성을 설치하지 못했습니다.');
   }
   // Swap by renaming, so the old folder can be put back if something (a running server, a virus scanner) holds it.
   const live = path.join(server, 'node_modules');
@@ -36,8 +44,8 @@ function install() {
       throw e;
     }
   } catch (e) {
-    console.error(`server/node_modules를 바꾸지 못했습니다. 실행 중인 PadCoding 서버를 끄고 다시 시도하세요. (${e.code || e.message})`);
-    process.exit(1);
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
+    return giveUp(`server/node_modules를 바꾸지 못했습니다. 실행 중인 PadCoding 서버를 끄고 다시 시도하세요. (${e.code || e.message})`);
   }
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) {
     console.warn(`임시 폴더(${tmp})를 지우지 못했습니다. 다음 실행 때 지워집니다. (${e.code || e.message})`);

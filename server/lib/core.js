@@ -87,7 +87,9 @@ const IP_OK = /^[0-9a-f:.]{2,45}$/i;
 function clientIp(req, tunnel) {
   // The forwarded address is only believed from a proxy on this PC; from anyone else it could be made up
   // to dodge the lockout.
-  if (!isLoopback(req.socket.remoteAddress) || !isExternal(req, tunnel)) return req.socket.remoteAddress || '';
+  // A tunnel pointed at this PC's LAN address arrives from a non-loopback peer: believe its address header only
+  // while the tunnel is on. (Faking it can only dodge the per-address lockout; the overall code limit still holds.)
+  if (!isExternal(req, tunnel) || (!isLoopback(req.socket.remoteAddress) && !tunnel?.active)) return req.socket.remoteAddress || '';
   const cf = req.headers['cf-connecting-ip'];
   const xff = String(req.headers['x-forwarded-for'] || '').split(',').pop().trim();
   const ip = typeof cf === 'string' && cf.trim() ? cf.trim() : xff;
