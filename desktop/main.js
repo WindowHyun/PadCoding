@@ -129,7 +129,11 @@ async function main() {
     pushState();
     updateTray();
   });
-  pad.events.on('device', ({ name, ip, mfa }) => {
+  pad.events.on('device', ({ type, name, ip, mfa }) => {
+    if (type === 'header-token') {
+      toast('토큰 헤더로 접속한 스크립트가 있습니다', `${ip}\n기기 목록에는 나타나지 않습니다. 모르는 접속이면 설정에서 토큰을 재발급하세요.`);
+      return;
+    }
     toast('새 기기가 로그인했습니다', `${name} · ${ip}${mfa ? ' · 인터넷(2단계 인증)' : ''}\n모르는 기기라면 PadCoding 창에서 해제하세요.`);
     pushState();
   });

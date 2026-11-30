@@ -64,6 +64,7 @@ const isLoopback = (a = '') => a === '127.0.0.1' || a === '::1' || a === '::ffff
 
 // Headers a reverse proxy (cloudflared, ngrok, Tailscale Funnel, nginx ...) adds. A direct connection from
 // the home network or from this device never has them.
+const CF_HEADERS = ['cf-connecting-ip', 'cf-ray', 'cf-visitor'];
 const PROXY_HEADERS = ['cf-connecting-ip', 'cf-ray', 'cf-visitor', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'forwarded', 'via', 'true-client-ip'];
 
 /**
@@ -72,6 +73,9 @@ const PROXY_HEADERS = ['cf-connecting-ip', 'cf-ray', 'cf-visitor', 'x-forwarded-
  * connection from this PC that carries a proxy header, whichever proxy it is.
  */
 function isExternal(req, tunnel) {
+  // Cloudflare headers count from any address (a tunnel may point at this PC's LAN address). Someone on the
+  // home network who fakes them only makes their own login stricter.
+  if (CF_HEADERS.some((h) => req.headers[h] !== undefined)) return true;
   if (!isLoopback(req.socket.remoteAddress)) return false;
   if (tunnel?.active) return true;
   return PROXY_HEADERS.some((h) => req.headers[h] !== undefined);
@@ -80,7 +84,9 @@ function isExternal(req, tunnel) {
 const IP_OK = /^[0-9a-f:.]{2,45}$/i;
 
 function clientIp(req, tunnel) {
-  if (!isExternal(req, tunnel)) return req.socket.remoteAddress || '';
+  // The forwarded address is only believed from a proxy on this PC; from anyone else it could be made up
+  // to dodge the lockout.
+  if (!isLoopback(req.socket.remoteAddress) || !isExternal(req, tunnel)) return req.socket.remoteAddress || '';
   const cf = req.headers['cf-connecting-ip'];
   const xff = String(req.headers['x-forwarded-for'] || '').split(',').pop().trim();
   const ip = typeof cf === 'string' && cf.trim() ? cf.trim() : xff;
@@ -88,9 +94,12 @@ function clientIp(req, tunnel) {
 }
 
 function isHttps(req) {
-  if (!isLoopback(req.socket.remoteAddress)) return false;
-  return req.headers['x-forwarded-proto'] === 'https' || /https/.test(String(req.headers['cf-visitor'] || ''));
+  if (/https/.test(String(req.headers['cf-visitor'] || ''))) return true;
+  return isLoopback(req.socket.remoteAddress) && req.headers['x-forwarded-proto'] === 'https';
 }
+
+// How long a device stays signed in without being used (the cookie is renewed while it is in use).
+const COOKIE_DAYS = { home: 90, internet: 14 };
 
 function parseCookies(req) {
   const out = {};
@@ -163,7 +172,7 @@ export function createPadServer({
 } = {}) {
   const events = new EventEmitter();
   const auth = new Auth(configDir, { envToken });
-  const tunnel = new Tunnel({ port, pidFile: path.join(configDir, 'tunnel.pid'), ...tunnelOpts });
+  const tunnel = new Tunnel({ port, pidFile: path.join(configDir, `tunnel-${port}.pid`), ...tunnelOpts });
   const external = (req) => isExternal(req, tunnel);
   const ipOf = (req) => clientIp(req, tunnel);
   const sessions = new Map();
@@ -279,7 +288,9 @@ export function createPadServer({
 
       // Explicit terminal notifications: OSC 9 / OSC 777, or a bare bell.
       const osc = data.match(/\x1b\](9|777;notify);([^\x07\x1b]*)(?:\x07|\x1b\\)/);
-      if (osc) {
+      // OSC 9 is also a progress report ("9;4;1;50"): that is not a message for a person.
+      const progress = osc && osc[1] === '9' && /^\d+(;|$)/.test(osc[2]);
+      if (osc && progress) { /* ignore */ } else if (osc) {
         // Text from the terminal can be anything: strip control characters, cut it short, and say where it came from.
         const body = osc[1] === '9' ? osc[2] : osc[2].replace(/^[^;]*;/, ''); // OSC 777 is "title;body"
         const text = body.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120);
@@ -404,6 +415,15 @@ export function createPadServer({
     return `pc_sid=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeDays * 86400}${secure}`;
   }
 
+  /** Signed-in devices get a fresh cookie about once a day, so "unused for N days" is what ends a login. */
+  const renewed = new Map();
+  function renewCookie(req, res, device) {
+    const now = Date.now();
+    if (now - (renewed.get(device.id) || 0) < 24 * 60 * 60 * 1000) return;
+    renewed.set(device.id, now);
+    res.setHeader('Set-Cookie', sessionCookie(req, parseCookies(req).pc_sid, device.mfa ? COOKIE_DAYS.internet : COOKIE_DAYS.home));
+  }
+
   const clearCookies = ['pc_sid=; Path=/; Max-Age=0', 'pc_token=; Path=/; Max-Age=0'];
 
   /** Token (+ OTP from the internet) -> new device session. */
@@ -425,7 +445,7 @@ export function createPadServer({
       }
     }
     const cookie = auth.createDevice({ name: deviceName(req.headers['user-agent']), ip, mfa: outside });
-    res.writeHead(303, { ...SECURITY_HEADERS, 'Set-Cookie': sessionCookie(req, cookie, outside ? 14 : 90), Location: '/' });
+    res.writeHead(303, { ...SECURITY_HEADERS, 'Set-Cookie': sessionCookie(req, cookie, outside ? COOKIE_DAYS.internet : COOKIE_DAYS.home), Location: '/' });
     res.end();
   }
 
@@ -436,6 +456,7 @@ export function createPadServer({
     if (crossSite(req)) return send(res, 403, { error: '다른 사이트에서 보낸 요청은 받지 않습니다' });
     // Someone who is already signed in is never locked out by what others do from the same address.
     const device = currentDevice(req);
+    if (device) renewCookie(req, res, device);
     if (!device && auth.isBlocked(ip)) {
       return send(res, 429, '잘못된 토큰이나 인증 코드가 너무 많이 입력되어 잠시 차단되었습니다. 15분 뒤에 다시 시도하세요.', 'text/plain; charset=utf-8');
     }

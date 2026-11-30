@@ -22,36 +22,14 @@ export function findCloudflared(explicit) {
   return known.find((p) => p && fs.existsSync(p)) || 'cloudflared';
 }
 
-const alive = (pid) => {
-  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
-};
-
-/** A PID that is alive is only "the other PadCoding" if it still looks like one (PIDs get reused after a crash). */
-function looksLikePadCoding(pid) {
-  try {
-    if (IS_WIN) {
-      const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
-      return /^"(node|electron|padcoding)\.exe"/i.test(out.trim());
-    }
-    let comm;
-    try { comm = fs.readFileSync(`/proc/${pid}/comm`, 'utf8'); } // Linux
-    catch { comm = execFileSync('ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8' }); } // macOS and others
-    return /node|electron|padcoding/i.test(comm);
-  } catch { return true; } // cannot tell: assume it is, and leave the other cloudflared alone
-}
-
 /**
- * If PadCoding was killed hard last time, its cloudflared may still be running.
- * The pid file holds "<cloudflared pid> <owner pid>". Only a cloudflared whose owner is gone
- * is stopped, and only if that PID still belongs to a cloudflared process.
+ * If PadCoding was killed hard last time, its cloudflared may still be running. The pid file belongs to one
+ * server port, and only the process that holds that port gets here (after listen succeeded), so a leftover
+ * in it can only be ours. It is only stopped if that PID still is a cloudflared.
  */
 function killLeftover(pidFile) {
   let pid;
-  let owner = 0;
-  try {
-    [pid, owner = 0] = fs.readFileSync(pidFile, 'utf8').trim().split(/\s+/).map(Number);
-  } catch { return; }
-  if (owner && owner !== process.pid && alive(owner) && looksLikePadCoding(owner)) return; // another PadCoding is using it
+  try { pid = Number(fs.readFileSync(pidFile, 'utf8').trim().split(/\s+/)[0]); } catch { return; }
   try { fs.unlinkSync(pidFile); } catch {}
   if (!Number.isInteger(pid) || pid <= 0) return;
   try {
@@ -59,8 +37,10 @@ function killLeftover(pidFile) {
       const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
       if (!/^"cloudflared\.exe"/i.test(out.trim())) return;
     } else {
-      const comm = fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim();
-      if (comm !== 'cloudflared') return;
+      let comm;
+      try { comm = fs.readFileSync(`/proc/${pid}/comm`, 'utf8'); } // Linux
+      catch { comm = execFileSync('ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8' }); } // macOS and others
+      if (!/(^|\/)cloudflared\s*$/.test(comm.trim())) return;
     }
     process.kill(pid);
   } catch {}
@@ -141,7 +121,7 @@ export class Tunnel extends EventEmitter {
     this.url = '';
     const proc = spawn(this.bin, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     this.proc = proc;
-    if (this.pidFile && proc.pid) try { fs.writeFileSync(this.pidFile, `${proc.pid} ${process.pid}`); } catch {}
+    if (this.pidFile && proc.pid) try { fs.writeFileSync(this.pidFile, String(proc.pid)); } catch {}
     const recent = [];
 
     // One parser per stream: a line can arrive split over two chunks, so the unfinished end is kept for the next one.
