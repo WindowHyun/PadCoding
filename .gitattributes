@@ -1,0 +1,5 @@
+# Shell scripts run on Android/Linux: always LF
+*.sh   text eol=lf
+gradlew text eol=lf
+# Windows batch files: always CRLF
+*.bat  text eol=crlf

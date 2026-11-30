@@ -1,0 +1,448 @@
+'use strict';
+
+const $ = (sel) => document.querySelector(sel);
+const views = { home: $('#home'), picker: $('#picker'), term: $('#term-view') };
+
+// ---------- helpers ----------
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    credentials: 'same-origin',
+  });
+  if (res.status === 401) { location.reload(); throw new Error('인증 필요'); }
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 2600);
+}
+
+function el(tag, props = {}, ...children) {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  for (const c of children) e.append(c);
+  return e;
+}
+
+function ago(ts) {
+  const s = Math.round((Date.now() - ts) / 1000);
+  if (s < 60) return '방금';
+  if (s < 3600) return `${Math.floor(s / 60)}분 전`;
+  if (s < 86400) return `${Math.floor(s / 3600)}시간 전`;
+  return `${Math.floor(s / 86400)}일 전`;
+}
+
+const KIND_LABEL = { claude: 'Claude', 'claude-continue': 'Claude 이어서', shell: '터미널' };
+
+// Keep the layout above the on-screen keyboard in browsers.
+function syncViewport() {
+  const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  document.documentElement.style.setProperty('--vh', `${h}px`);
+}
+window.visualViewport?.addEventListener('resize', syncViewport);
+window.addEventListener('resize', syncViewport);
+syncViewport();
+
+// ---------- routing ----------
+function show(name) {
+  for (const [k, v] of Object.entries(views)) v.hidden = k !== name;
+}
+
+function route() {
+  const h = location.hash;
+  const m = h.match(/^#s=([0-9a-f]+)/);
+  if (m) {
+    show('term');
+    openSession(m[1]);
+  } else if (h === '#new') {
+    closeSocket();
+    show('picker');
+    loadDir(localStorage.getItem('lastDir') || '');
+  } else {
+    closeSocket();
+    show('home');
+    refreshSessions();
+  }
+}
+window.addEventListener('hashchange', route);
+
+// ---------- home ----------
+let serverInfo = null;
+
+async function refreshSessions() {
+  try {
+    if (!serverInfo) {
+      serverInfo = await api('/api/info');
+      $('#host').textContent = `· ${serverInfo.hostname}`;
+    }
+    const list = await api('/api/sessions');
+    const box = $('#sessions');
+    box.replaceChildren();
+    $('#no-sessions').hidden = list.length > 0;
+    for (const s of list) {
+      const kill = el('button', { className: 'ghost kill', textContent: '종료' });
+      kill.onclick = async (ev) => {
+        ev.stopPropagation();
+        if (!confirm(`'${s.name}' 세션을 종료할까요? 실행 중인 작업이 중단됩니다.`)) return;
+        await api(`/api/sessions/${s.id}`, { method: 'DELETE' });
+        refreshSessions();
+      };
+      const dot = el('span', { className: `dot ${s.exited ? 'bad' : 'ok'}` });
+      const card = el(
+        'div',
+        { className: 'card' },
+        el(
+          'div',
+          { className: 'info' },
+          el('div', { className: 'title' }, dot, s.name, el('span', { className: 'tag', textContent: KIND_LABEL[s.kind] || s.kind })),
+          el('div', { className: 'sub', textContent: `${s.cwd} · ${s.exited ? '종료됨' : ago(s.lastActivity)}` })
+        ),
+        kill
+      );
+      card.onclick = () => (location.hash = `#s=${s.id}`);
+      box.append(card);
+    }
+  } catch (e) {
+    toast(`서버에 연결할 수 없습니다: ${e.message}`);
+  }
+}
+setInterval(() => { if (!views.home.hidden) refreshSessions(); }, 5000);
+$('#btn-new').onclick = () => (location.hash = '#new');
+
+// ---------- folder picker ----------
+let currentDir = null;
+
+function recentDirs() {
+  try { return JSON.parse(localStorage.getItem('recentDirs') || '[]'); } catch { return []; }
+}
+function pushRecent(dir) {
+  const list = [dir, ...recentDirs().filter((d) => d !== dir)].slice(0, 8);
+  localStorage.setItem('recentDirs', JSON.stringify(list));
+}
+
+async function loadDir(p) {
+  let data;
+  try {
+    data = await api(`/api/dirs?path=${encodeURIComponent(p)}`);
+  } catch (e) {
+    toast(`열 수 없는 폴더입니다: ${e.message}`);
+    // Stay where we are; only fall back to home on the very first load.
+    if (p && !currentDir) return loadDir('');
+    return;
+  }
+  currentDir = data.path;
+  localStorage.setItem('lastDir', data.path);
+  $('#path-input').value = data.path;
+  $('#launch-path').textContent = data.path;
+
+  const chips = $('#chips');
+  chips.replaceChildren();
+  const home = el('button', { className: 'ghost', textContent: '🏠 홈' });
+  home.onclick = () => loadDir(data.home);
+  chips.append(home);
+  for (const r of data.roots) {
+    const b = el('button', { className: 'ghost', textContent: r });
+    b.onclick = () => loadDir(r);
+    chips.append(b);
+  }
+
+  const rec = recentDirs();
+  $('#recent-wrap').hidden = rec.length === 0;
+  const recBox = $('#recent');
+  recBox.replaceChildren();
+  for (const d of rec) {
+    const b = el('button', { className: 'ghost', textContent: d, title: d });
+    b.onclick = () => loadDir(d);
+    recBox.append(b);
+  }
+
+  const box = $('#dirs');
+  box.replaceChildren();
+  if (data.parent) {
+    const up = el('div', { className: 'card up' }, el('div', { className: 'title', textContent: '⬆ 상위 폴더' }));
+    up.onclick = () => loadDir(data.parent);
+    box.append(up);
+  }
+  for (const name of data.dirs) {
+    const c = el('div', { className: 'card' }, el('div', { className: 'title', textContent: `📁 ${name}` }));
+    c.onclick = () => loadDir(data.path.replace(/[\\/]$/, '') + data.sep + name);
+    box.append(c);
+  }
+  $('#picker .scroll').scrollTop = 0;
+}
+
+$('#path-form').onsubmit = (e) => {
+  e.preventDefault();
+  loadDir($('#path-input').value.trim());
+};
+$('#picker-back').onclick = () => (location.hash = '');
+
+for (const b of document.querySelectorAll('.launch-buttons button')) {
+  b.onclick = async () => {
+    if (!currentDir) return;
+    try {
+      const s = await api('/api/sessions', {
+        method: 'POST',
+        body: JSON.stringify({ cwd: currentDir, kind: b.dataset.kind, cols: term.cols, rows: term.rows }),
+      });
+      pushRecent(currentDir);
+      location.replace(`#s=${s.id}`);
+    } catch (e) {
+      toast(`시작 실패: ${e.message}`);
+    }
+  };
+}
+
+// ---------- terminal ----------
+// In the Android app, navigating away from the server opens the system browser
+// (window.open and confirm() don't work inside the WebView).
+function openLink(uri) {
+  if (!/^https?:\/\//i.test(uri)) return;
+  if (/Android/i.test(navigator.userAgent)) location.href = uri;
+  else window.open(uri, '_blank', 'noopener');
+}
+
+const term = new Terminal({
+  // OSC 8 hyperlinks, e.g. Claude Code's login link whose visible text is shortened.
+  linkHandler: { activate: (_event, uri) => openLink(uri), allowNonHttpProtocols: false },
+  fontFamily: '"JetBrains Mono", "D2Coding", "Cascadia Mono", Menlo, Consolas, "Noto Sans Mono CJK KR", monospace',
+  fontSize: Number(localStorage.getItem('fontSize')) || 15,
+  cursorBlink: true,
+  scrollback: 5000,
+  allowProposedApi: true,
+  theme: { background: '#0f0f12', foreground: '#ecebe8', cursor: '#d97757', selectionBackground: '#d9775755' },
+});
+const fit = new FitAddon.FitAddon();
+term.loadAddon(fit);
+// Plain-text URLs in the terminal can be tapped too.
+term.loadAddon(new WebLinksAddon.WebLinksAddon((_event, uri) => openLink(uri)));
+term.open($('#term'));
+
+let ws = null;
+let sessionId = null;
+let retry = 0;
+let retryTimer = null;
+let sessionEnded = false;
+
+// Android has no font with the media/technical symbols Claude Code draws (⏵ ⏺ ⎿ …),
+// so they show as empty boxes. Swap them for look-alikes Android can render.
+const GLYPH_MAP = {
+  '⏵': '▸', // ⏵ → ▸
+  '⏴': '◂', // ⏴ → ◂
+  '⏶': '▴', // ⏶ → ▴
+  '⏷': '▾', // ⏷ → ▾
+  '⏺': '●', // ⏺ → ●
+  '⏸': '‖', // ⏸ → ‖
+  '⏹': '■', // ⏹ → ■
+  '⎿': '└', // ⎿ → └
+};
+const GLYPH_RE = new RegExp(`[${Object.keys(GLYPH_MAP).join('')}]`, 'g');
+const NEEDS_GLYPH_FIX = /Android/i.test(navigator.userAgent);
+function fixGlyphs(s) {
+  return NEEDS_GLYPH_FIX ? s.replace(GLYPH_RE, (c) => GLYPH_MAP[c]) : s;
+}
+
+function setStatus(cls) { $('#term-status').className = `dot ${cls}`; }
+
+function sendRaw(data) {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'i', d: data }));
+}
+
+function sendSize() {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'r', c: term.cols, r: term.rows }));
+}
+
+function refit() {
+  if (views.term.hidden) return;
+  try { fit.fit(); } catch {}
+}
+new ResizeObserver(refit).observe($('#term-wrap'));
+term.onResize(sendSize);
+
+function closeSocket() {
+  clearTimeout(retryTimer);
+  sessionId = null;
+  if (ws) { ws.onclose = null; ws.close(); ws = null; }
+}
+
+async function openSession(id) {
+  if (sessionId === id && ws && ws.readyState <= 1) return;
+  closeSocket();
+  sessionId = id;
+  sessionEnded = false;
+  retry = 0;
+  try {
+    const list = await api('/api/sessions');
+    const info = list.find((s) => s.id === id);
+    if (!info) { toast('세션이 종료되었거나 없습니다'); location.replace('#'); return; }
+    $('#term-title').textContent = `${info.name} — ${KIND_LABEL[info.kind] || info.kind}`;
+  } catch {}
+  requestAnimationFrame(() => { refit(); connect(); });
+}
+
+function connect() {
+  if (!sessionId) return;
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const sock = new WebSocket(`${proto}://${location.host}/ws?session=${sessionId}`);
+  ws = sock;
+  setStatus('warn');
+  let first = true;
+
+  sock.onopen = () => {
+    retry = 0;
+    setStatus('ok');
+    sendSize();
+  };
+  sock.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.t === 'o') {
+      if (first) { term.reset(); first = false; }
+      term.write(fixGlyphs(msg.d));
+    } else if (msg.t === 'x') {
+      sessionEnded = true;
+      setStatus('bad');
+      term.write(`\r\n\x1b[90m[세션이 종료되었습니다 (코드 ${msg.code})]\x1b[0m\r\n`);
+    }
+  };
+  sock.onclose = (ev) => {
+    if (ws !== sock) return;
+    ws = null;
+    if (ev.code === 4000 || sessionEnded) { setStatus('bad'); return; }
+    setStatus('warn');
+    const delay = Math.min(10000, 500 * 2 ** retry++);
+    retryTimer = setTimeout(async () => {
+      try {
+        const list = await api('/api/sessions');
+        if (!list.some((s) => s.id === sessionId)) {
+          toast('세션이 더 이상 없습니다');
+          location.replace('#');
+          return;
+        }
+      } catch { /* server unreachable: keep retrying */ }
+      connect();
+    }, delay);
+  };
+}
+
+// Reconnect right away when the tablet wakes up or the app returns to foreground.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && sessionId && (!ws || ws.readyState > 1)) {
+    clearTimeout(retryTimer);
+    retry = 0;
+    connect();
+  }
+});
+
+// ---------- input & special keys ----------
+let ctrlArmed = false;
+function setCtrl(on) {
+  ctrlArmed = on;
+  $('#ctrl-key').classList.toggle('on', on);
+}
+
+term.onData((data) => {
+  if (ctrlArmed && data.length === 1) {
+    const c = data.toLowerCase();
+    if (c >= 'a' && c <= 'z') data = String.fromCharCode(c.charCodeAt(0) - 96);
+    else if (c === '[') data = '\x1b';
+    else if (c === ' ') data = '\x00';
+    setCtrl(false);
+  }
+  sendRaw(data);
+});
+
+function arrow(letter) {
+  return (term.modes.applicationCursorKeysMode ? '\x1bO' : '\x1b[') + letter;
+}
+
+const KEYS = {
+  esc: () => '\x1b',
+  tab: () => '\t',
+  stab: () => '\x1b[Z',
+  ctrlc: () => '\x03',
+  up: () => arrow('A'),
+  down: () => arrow('B'),
+  right: () => arrow('C'),
+  left: () => arrow('D'),
+  slash: () => '/',
+  enter: () => '\r',
+};
+
+for (const b of document.querySelectorAll('#keys button')) {
+  // Keep focus (and the on-screen keyboard) where it is.
+  b.addEventListener('pointerdown', (e) => e.preventDefault());
+  b.addEventListener('click', () => {
+    const k = b.dataset.key;
+    if (k === 'ctrl') return setCtrl(!ctrlArmed);
+    if (k === 'compose') return toggleCompose();
+    if (k === 'kbd') {
+      const ta = document.querySelector('.xterm-helper-textarea');
+      if (document.activeElement === ta) ta.blur(); else term.focus();
+      return;
+    }
+    const fn = KEYS[k];
+    if (fn) sendRaw(fn());
+  });
+}
+
+// Compose box: comfortable Korean (IME) and multi-line input.
+function toggleCompose(force) {
+  const box = $('#compose');
+  const open = force ?? box.hidden;
+  box.hidden = !open;
+  $('[data-key="compose"]').classList.toggle('on', open);
+  if (open) $('#compose-text').focus(); else term.focus();
+}
+
+function sendCompose() {
+  const ta = $('#compose-text');
+  const text = ta.value.replace(/\r\n/g, '\n');
+  if (!text) { sendRaw('\r'); return; }
+  if (text.includes('\n') && term.modes.bracketedPasteMode) {
+    sendRaw(`\x1b[200~${text}\x1b[201~`);
+  } else {
+    sendRaw(text.replace(/\n/g, '\r'));
+  }
+  // Enter goes separately so the app treats it as "submit", not part of a paste.
+  setTimeout(() => sendRaw('\r'), 60);
+  ta.value = '';
+}
+
+$('#compose-send').addEventListener('pointerdown', (e) => e.preventDefault());
+$('#compose-send').onclick = sendCompose;
+$('#compose-close').onclick = () => toggleCompose(false);
+$('#compose-text').addEventListener('keydown', (e) => {
+  // Ctrl/Cmd+Enter sends; plain Enter makes a new line.
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) {
+    e.preventDefault();
+    sendCompose();
+  }
+});
+
+// Font size
+function setFont(delta) {
+  const size = Math.max(9, Math.min(28, term.options.fontSize + delta));
+  term.options.fontSize = size;
+  localStorage.setItem('fontSize', size);
+  refit();
+}
+$('#font-up').onclick = () => setFont(1);
+$('#font-down').onclick = () => setFont(-1);
+$('#term-back').onclick = () => (location.hash = '');
+
+// Exposed for the Android app (hardware back button).
+window.padcodingBack = () => {
+  if (!$('#compose').hidden) { toggleCompose(false); return true; }
+  if (location.hash) { location.hash = ''; return true; }
+  return false;
+};
+
+route();

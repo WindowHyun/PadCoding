@@ -1,0 +1,96 @@
+# PadCoding: 태블릿에서 Claude Code 쓰기
+
+태블릿 앱(Android)으로 Claude Code 터미널을 엽니다. 실행 위치는 두 가지입니다.
+
+| 모드 | Claude Code가 도는 곳 | 접속 |
+|---|---|---|
+| **PC 모드** | Windows PC | 같은 Wi-Fi, 또는 Tailscale로 외부에서 |
+| **태블릿 모드** | 태블릿 안 (Termux + Ubuntu) | 앱이 `127.0.0.1`로 접속 |
+
+```
+[태블릿 앱] ──WebView(xterm.js)──WebSocket──▶ [PadCoding 서버 (Node)] ──PTY──▶ claude
+```
+
+- `app/`: Android 앱. 서버 목록 화면과 전체 화면 터미널(WebView)로 되어 있습니다.
+- `server/`: 터미널 서버와 웹 화면(세션 목록, 폴더 선택, 특수키 툴바). PC와 태블릿이 같은 코드를 씁니다.
+
+## 기능
+
+- **특수키 툴바**: Esc, Tab, ⇧Tab(모드 전환), Ctrl(한 번 누르면 다음 키와 조합), ^C, 방향키, /, Enter
+- **입력창**: 한글이나 여러 줄 프롬프트를 편하게 쓰고 한 번에 보냅니다. 화면 키보드로 터미널에 바로 한글을 치면 조합이 깨질 수 있어서 넣은 기능입니다.
+- **작업 폴더 선택**: 폴더를 탐색해서 고른 뒤 `Claude Code 시작`, `이전 대화 이어서`(`claude --continue`), `터미널만` 중 하나로 실행합니다. 최근 폴더도 기억합니다.
+- **세션 유지**: 앱을 닫거나 Wi-Fi가 끊겨도 서버에서 세션이 계속 돕니다. 다시 열면 자동으로 다시 붙고, 최근 화면을 다시 보여줍니다. 세션 여러 개를 동시에 돌릴 수 있습니다.
+- 글자 크기 조절(A− / A+), 화면 켜짐 유지, 화면 회전이나 키보드 연결 시에도 끊기지 않음
+
+---
+
+## 1. PC 모드
+
+### PC 설정 (한 번만)
+1. Node.js 20 이상과 Claude Code를 설치하고, PC에서 `claude`를 한 번 실행해 로그인해 둡니다.
+2. `server\allow-firewall.bat`을 **우클릭 → 관리자 권한으로 실행**합니다. 7681 포트를 집이나 회사 같은 개인 네트워크에서만 엽니다.
+
+### 실행
+`server\start-pc.bat`을 더블클릭합니다. 처음 실행할 때는 패키지를 자동으로 설치합니다. 창에 이런 주소가 나옵니다.
+```
+http://192.168.0.10:7681/?token=AbCd...
+```
+**토큰은 비밀번호와 같습니다.** 다른 사람에게 보여주지 마세요. 토큰은 `C:\Users\<사용자>\.padcoding\token`에 저장되고, 이 파일을 지우면 새 토큰이 만들어집니다.
+
+### 외부에서 접속 (Tailscale)
+1. PC와 태블릿에 [Tailscale](https://tailscale.com)을 설치하고 같은 계정으로 로그인합니다.
+2. 서버를 다시 켜면 `100.x.x.x` 주소가 `(Tailscale: 외부에서 접속)`이라고 표시됩니다. 이 주소를 앱에 추가하세요.
+3. 공유기 포트포워딩은 필요 없습니다. 인터넷에 포트를 직접 열지 마세요.
+
+> PC가 절전 모드로 들어가면 접속이 끊깁니다. 외부에서 쓰려면 Windows 전원 설정에서 절전을 끄세요.
+
+---
+
+## 2. 태블릿 모드 (Termux)
+
+Claude Code는 Android용 빌드가 없습니다. 그래서 Termux 안에 Ubuntu를 깔고 그 안에서 실행합니다. **실험적 기능**이고, 기기에 따라 설치 중에 문제가 생길 수 있습니다.
+
+1. **F-Droid**나 GitHub에서 [Termux](https://github.com/termux/termux-app/releases)를 설치합니다. Play 스토어 버전은 오래되어 쓰면 안 됩니다.
+2. `server` 폴더에서 `node_modules`를 뺀 나머지를 태블릿의 `Download/padcoding-server`로 복사합니다. USB나 클라우드 등 편한 방법을 쓰면 됩니다.
+3. Termux에서:
+   ```sh
+   termux-setup-storage            # 저장소 권한 허용
+   cp -r ~/storage/downloads/padcoding-server ~/padcoding-server
+   bash ~/padcoding-server/setup-termux.sh    # 10~20분 걸립니다
+   ```
+4. 서버를 켜고 Claude Code에 로그인합니다.
+   ```sh
+   ~/padcoding-start.sh
+   ```
+   출력된 토큰을 복사해 둡니다. 서버가 도는 동안 Termux는 닫지 말고 홈 버튼으로 나가세요.
+5. PadCoding 앱에서 **+ 이 태블릿 (Termux)**를 누르고 토큰을 붙여 넣은 뒤 엽니다. 처음 Claude Code를 시작하면 로그인 안내가 나옵니다.
+
+6. 로그인 화면의 링크를 누르면 브라우저가 열립니다. 로그인 후 받은 코드는 **입력창**에 붙여 넣어 보내면 됩니다.
+
+**업데이트**: 새 `server` 파일을 `~/padcoding-server`에 덮어쓴 뒤, Termux에서 서버를 Ctrl+C로 끄고 `bash ~/padcoding-server/setup-termux.sh && ~/padcoding-start.sh`를 실행합니다. 다시 실행해도 이미 설치된 부분은 건너뜁니다.
+
+> Android가 백그라운드의 Termux를 종료할 수 있습니다. 설정 → 앱 → Termux → 배터리에서 "제한 없음"으로 바꿔 주세요.
+
+---
+
+## 3. 앱 설치
+
+- **Android Studio**: 태블릿을 USB 디버깅으로 연결하고 ▶ Run을 누릅니다.
+- **APK 직접 설치**: `gradlew assembleDebug`로 빌드하면 `app/build/outputs/apk/debug/app-debug.apk`가 만들어집니다. 이 파일을 태블릿에 복사해 설치합니다.
+
+앱에서 **+ 서버 추가**를 누르고 PC 서버 창에 나온 주소를 토큰까지 통째로 붙여 넣으면 됩니다. 서버를 길게 누르면 수정하거나 삭제할 수 있습니다.
+
+브라우저로도 접속할 수 있습니다. 같은 주소를 아무 브라우저에서 열면 됩니다.
+
+## 서버 옵션
+
+| 환경 변수 / 인자 | 기본값 | 설명 |
+|---|---|---|
+| `PADCODING_PORT` / `--port` | 7681 | 포트 |
+| `PADCODING_HOST` / `--host` | 0.0.0.0 | 접속을 받을 주소 (`127.0.0.1`이면 이 기기 안에서만) |
+| `PADCODING_TOKEN` | 자동 생성 | 접속 토큰 직접 지정 |
+| `PADCODING_SHELL` | powershell.exe / $SHELL | 세션에서 쓸 셸 |
+
+## 보안 참고
+- 이 서버에 접속하면 PC에서 **아무 명령이나** 실행할 수 있습니다. 토큰을 지키고, 공용 Wi-Fi에서는 쓰지 마세요. 방화벽 규칙은 Private 네트워크에만 적용됩니다.
+- 통신은 http로 암호화되지 않습니다. 집 네트워크나 Tailscale(자체 암호화)에서만 쓰는 걸 전제로 했습니다.

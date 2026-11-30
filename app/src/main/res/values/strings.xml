@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">PadCoding</string>
+    <string name="servers_title">서버</string>
+    <string name="servers_help">PC 서버 창에 나온 주소(토큰 포함)를 붙여 넣어 서버를 추가하세요. 태블릿 안에서 실행하려면 Termux에서 ~/padcoding-start.sh 를 켠 뒤 \"이 태블릿\"을 여세요.</string>
+    <string name="add_server">+ 서버 추가</string>
+    <string name="add_local">+ 이 태블릿 (Termux)</string>
+    <string name="empty_servers">아직 저장된 서버가 없습니다.</string>
+    <string name="dialog_add">서버 추가</string>
+    <string name="dialog_edit">서버 수정</string>
+    <string name="field_name">이름 (예: 집 PC)</string>
+    <string name="field_url">주소 (예: http://192.168.0.10:7681/?token=…)</string>
+    <string name="field_token">토큰 (주소에 포함했다면 비워두세요)</string>
+    <string name="save">저장</string>
+    <string name="cancel">취소</string>
+    <string name="delete">삭제</string>
+    <string name="edit">수정</string>
+    <string name="invalid_url">주소가 올바르지 않습니다. http:// 로 시작해야 합니다.</string>
+    <string name="local_name">이 태블릿</string>
+    <string name="load_error_title">서버에 연결할 수 없습니다</string>
+    <string name="retry">다시 시도</string>
+    <string name="close">닫기</string>
+</resources>

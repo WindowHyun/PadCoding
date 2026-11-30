@@ -1,0 +1,9 @@
+@echo off
+chcp 65001 >nul
+:: 관리자 권한으로 실행하세요 (우클릭 > 관리자 권한으로 실행)
+:: 태블릿이 PC의 7681 포트에 접속할 수 있도록 Windows 방화벽을 엽니다.
+:: Private(집/회사) 네트워크와 Tailscale에서만 허용하고 공용 Wi-Fi에서는 막습니다.
+netsh advfirewall firewall delete rule name="PadCoding" >nul 2>&1
+netsh advfirewall firewall add rule name="PadCoding" dir=in action=allow protocol=TCP localport=7681 profile=private,domain
+if errorlevel 1 (echo 실패: 관리자 권한으로 다시 실행하세요.) else (echo 방화벽 규칙을 추가했습니다.)
+pause

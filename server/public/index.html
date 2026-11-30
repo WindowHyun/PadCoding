@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#16161a">
+  <title>PadCoding</title>
+  <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <!-- Session list -->
+  <section id="home" class="view">
+    <header class="bar">
+      <div class="brand"><span class="dot"></span>PadCoding <span id="host" class="muted"></span></div>
+      <button id="btn-new" class="primary">+ 새 세션</button>
+    </header>
+    <main class="scroll">
+      <h2>실행 중인 세션</h2>
+      <div id="sessions" class="list"></div>
+      <p id="no-sessions" class="empty" hidden>실행 중인 세션이 없습니다. <b>+ 새 세션</b>으로 Claude Code를 시작하세요.</p>
+    </main>
+  </section>
+
+  <!-- Folder picker -->
+  <section id="picker" class="view" hidden>
+    <header class="bar">
+      <button id="picker-back" class="ghost">← 뒤로</button>
+      <div class="brand">작업 폴더 선택</div>
+      <span></span>
+    </header>
+    <main class="scroll">
+      <form id="path-form" class="path-row">
+        <input id="path-input" spellcheck="false" autocapitalize="off" autocomplete="off">
+        <button class="ghost" type="submit">이동</button>
+      </form>
+      <div id="chips" class="chips"></div>
+      <div id="recent-wrap" hidden>
+        <h3>최근 폴더</h3>
+        <div id="recent" class="chips"></div>
+      </div>
+      <h3>하위 폴더</h3>
+      <div id="dirs" class="list dirs"></div>
+    </main>
+    <footer class="launch">
+      <div class="launch-path" id="launch-path"></div>
+      <div class="launch-buttons">
+        <button data-kind="shell" class="ghost">터미널만</button>
+        <button data-kind="claude-continue" class="ghost">이전 대화 이어서</button>
+        <button data-kind="claude" class="primary">Claude Code 시작</button>
+      </div>
+    </footer>
+  </section>
+
+  <!-- Terminal -->
+  <section id="term-view" class="view" hidden>
+    <header class="bar compact">
+      <button id="term-back" class="ghost">← 세션</button>
+      <div class="brand"><span id="term-status" class="dot"></span><span id="term-title"></span></div>
+      <div class="group">
+        <button id="font-down" class="ghost" aria-label="글자 작게">A−</button>
+        <button id="font-up" class="ghost" aria-label="글자 크게">A+</button>
+      </div>
+    </header>
+    <div id="term-wrap"><div id="term"></div></div>
+    <div id="compose" hidden>
+      <textarea id="compose-text" rows="3" placeholder="여기에 입력하면 한글/여러 줄도 편하게 보낼 수 있어요"></textarea>
+      <div class="compose-actions">
+        <button id="compose-close" class="ghost">닫기</button>
+        <button id="compose-send" class="primary">보내기</button>
+      </div>
+    </div>
+    <nav id="keys" class="keys">
+      <button data-key="esc">Esc</button>
+      <button data-key="tab">Tab</button>
+      <button data-key="stab">⇧Tab</button>
+      <button data-key="ctrl" id="ctrl-key">Ctrl</button>
+      <button data-key="ctrlc">^C</button>
+      <button data-key="up">↑&#xFE0E;</button>
+      <button data-key="down">↓&#xFE0E;</button>
+      <button data-key="left">←&#xFE0E;</button>
+      <button data-key="right">→&#xFE0E;</button>
+      <button data-key="slash">/</button>
+      <button data-key="enter">⏎&#xFE0E;</button>
+      <button data-key="compose" class="accent">입력창</button>
+      <button data-key="kbd">⌨&#xFE0E;</button>
+    </nav>
+  </section>
+
+  <div id="toast" hidden></div>
+
+  <script src="/vendor/xterm.js"></script>
+  <script src="/vendor/addon-fit.js"></script>
+  <script src="/vendor/addon-web-links.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

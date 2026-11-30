@@ -1,0 +1,119 @@
+package com.example.padcoding
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.view.View
+import android.view.WindowManager
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+
+/**
+ * Full-screen terminal. The PadCoding server serves the terminal page (xterm.js), so this
+ * activity is a WebView pointed at it; the special-key toolbar and session list live in the page.
+ */
+class TerminalActivity : AppCompatActivity() {
+
+    companion object {
+        const val EXTRA_URL = "url"
+        const val EXTRA_NAME = "name"
+    }
+
+    private lateinit var web: WebView
+    private lateinit var errorView: View
+    private lateinit var startUrl: String
+    private var origin: String = ""
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_terminal)
+        fitContent(findViewById(R.id.root))
+        // Claude Code can work for a long time; keep the screen on while watching it.
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        startUrl = intent.getStringExtra(EXTRA_URL) ?: run { finish(); return }
+        origin = Uri.parse(startUrl).let { "${it.scheme}://${it.authority}" }
+        title = intent.getStringExtra(EXTRA_NAME) ?: getString(R.string.app_name)
+
+        errorView = findViewById(R.id.error)
+        web = findViewById(R.id.web)
+        web.setBackgroundColor(Color.parseColor("#0F0F12"))
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            textZoom = 100
+            setSupportZoom(false)
+            builtInZoomControls = false
+            loadWithOverviewMode = false
+        }
+        web.webViewClient = object : WebViewClient() {
+            // Server pages stay in the app; any other link (e.g. Claude Code's login URL)
+            // opens in the system browser.
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val u = request.url
+                if ("${u.scheme}://${u.authority}" == origin) return false
+                if (u.scheme == "http" || u.scheme == "https") {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, u)) }
+                }
+                return true
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame) {
+                    findViewById<TextView>(R.id.error_detail).text = "$origin\n${error.description}"
+                    errorView.visibility = View.VISIBLE
+                }
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                view.requestFocus()
+            }
+        }
+
+        findViewById<View>(R.id.btn_retry).setOnClickListener {
+            errorView.visibility = View.GONE
+            web.loadUrl(startUrl)
+        }
+        findViewById<View>(R.id.btn_close).setOnClickListener { finish() }
+
+        // Back: close the input box / go back to the session list in the page first.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (errorView.visibility == View.VISIBLE) { finish(); return }
+                web.evaluateJavascript("window.padcodingBack ? window.padcodingBack() : false") { result ->
+                    if (result != "true") finish()
+                }
+            }
+        })
+
+        if (savedInstanceState != null) web.restoreState(savedInstanceState) else web.loadUrl(startUrl)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        web.saveState(outState)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        web.onResume()
+    }
+
+    override fun onPause() {
+        web.onPause()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        if (::web.isInitialized) web.destroy()
+        super.onDestroy()
+    }
+}
