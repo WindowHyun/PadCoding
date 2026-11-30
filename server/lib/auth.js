@@ -212,7 +212,17 @@ export class Auth extends EventEmitter {
   // ---------- brute-force protection ----------
   isBlocked(ip, peer = ip) {
     const now = Date.now();
-    return [rateKey(ip), `peer:${rateKey(peer)}`].some((k) => (this.failures.get(k)?.blockedUntil ?? 0) > now);
+    return this.#keys(ip, peer).some(([k]) => (this.failures.get(k)?.blockedUntil ?? 0) > now);
+  }
+
+  /**
+   * What a failure is counted against: the client address, and the connection it came over. The connection of a
+   * tunnel (or of this PC) is loopback and carries everybody, so one person must not be able to fill it for all.
+   */
+  #keys(ip, peer) {
+    const keys = [[rateKey(ip), MAX_FAILURES, ip]];
+    if (!/^(::1|127\.|::ffff:127\.)/.test(String(peer))) keys.push([`peer:${rateKey(peer)}`, MAX_PEER_FAILURES, peer]);
+    return keys;
   }
 
   /** Too many wrong authenticator codes overall: internet logins wait, whoever asks. */
@@ -222,11 +232,11 @@ export class Auth extends EventEmitter {
 
   /**
    * `ip` is the client as far as we can tell (it can be a forwarded address); `peer` is who actually connected.
-   * Counting both means a client that invents addresses still runs into the limit of the connection it uses.
+   * Counting both means a LAN client that invents addresses still runs into the limit of the connection it uses.
    */
   noteFailure(ip, what, peer = ip) {
     const now = Date.now();
-    for (const [key, max, shown] of [[rateKey(ip), MAX_FAILURES, ip], [`peer:${rateKey(peer)}`, MAX_PEER_FAILURES, peer]]) {
+    for (const [key, max, shown] of this.#keys(ip, peer)) {
       let f = this.failures.get(key);
       if (!f || now - f.first > FAILURE_WINDOW) f = { count: 0, first: now, blockedUntil: 0 };
       f.count++;

@@ -5,6 +5,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
+import net from 'node:net';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -82,7 +83,6 @@ function isExternal(req, tunnel) {
   return PROXY_HEADERS.some((h) => req.headers[h] !== undefined);
 }
 
-const IP_OK = /^[0-9a-f:.]{2,45}$/i;
 
 function clientIp(req, tunnel) {
   // The forwarded address is only believed from a proxy on this PC; from anyone else it could be made up
@@ -93,7 +93,7 @@ function clientIp(req, tunnel) {
   const cf = req.headers['cf-connecting-ip'];
   const xff = String(req.headers['x-forwarded-for'] || '').split(',').pop().trim();
   const ip = typeof cf === 'string' && cf.trim() ? cf.trim() : xff;
-  return IP_OK.test(ip) ? ip : req.socket.remoteAddress || '';
+  return net.isIP(ip) ? ip : req.socket.remoteAddress || '';
 }
 
 function isHttps(req) {
@@ -410,7 +410,7 @@ export function createPadServer({
       }
       return true;
     }
-    auth.noteFailure(ip, 'token', req.socket.remoteAddress);
+    if (!auth.tokenOk(t)) auth.noteFailure(ip, 'token', req.socket.remoteAddress); // a right token that is refused only for being external is not a guess
     return false;
   }
 

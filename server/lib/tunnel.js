@@ -140,19 +140,25 @@ export class Tunnel extends EventEmitter {
         const last = carry;
         carry = '';
         if (this.proc === proc) return onLines([last]);
-        // The tunnel already exited (not replaced): its last words may be the reason, so keep error text.
-        if (this.proc === null && /\bERR\b/.test(last)) this.emit('log', last.trim());
+        if (this.proc === null) logErrors([last]);
       };
       const onChunk = (buf) => {
-        if (this.proc !== proc) return; // output of a tunnel that was already replaced
+        if (this.proc !== null && this.proc !== proc) return; // output of a tunnel that was already replaced
         clearTimeout(timer);
         const lines = (carry + buf.toString()).split('\n');
         carry = lines.pop().slice(-4096);
-        onLines(lines);
+        // After it exited its last words still arrive: they explain why, so errors are kept (nothing is announced).
+        if (this.proc === proc) onLines(lines); else logErrors(lines);
         if (carry) timer = setTimeout(flush, 1000); // a last line without a newline is still a line
       };
       onChunk.flush = flush;
       return onChunk;
+    };
+    const logErrors = (lines) => {
+      for (const raw of lines) {
+        const line = raw.trim().replace(/^\S+Z\s+/, '');
+        if (/\bERR\b/.test(line) && !/Cannot determine default/.test(line)) this.emit('log', line);
+      }
     };
     const onLines = (lines) => {
       for (const raw of lines) {
