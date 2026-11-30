@@ -188,7 +188,7 @@ function updateTray() {
   if (!tray || !pad) return;
   const sessionCount = pad.sessions().filter((x) => !x.exited).length;
   // Rebuilding the menu closes one the user has open, so only do it when something changed.
-  const sig = JSON.stringify([sessionCount, pad.tunnel.state, settings.internet, settings.preventSleep, autoStartEnabled()]);
+  const sig = JSON.stringify([sessionCount, pad.tunnel.state, settings.internet, tokenLost, settings.preventSleep, autoStartEnabled()]);
   if (sig === lastTray) return;
   lastTray = sig;
   const online = pad.tunnel.state === 'running';
@@ -201,7 +201,7 @@ function updateTray() {
     { label: `인터넷 접속: ${net}`, enabled: false },
     { type: 'separator' },
     { label: '열기 (접속 QR · 기기 관리)', click: showWindow },
-    { label: '인터넷 접속 켜기', type: 'checkbox', checked: settings.internet, click: (i) => setInternet(i.checked) },
+    { label: '인터넷 접속 켜기', type: 'checkbox', checked: settings.internet && !tokenLost, click: (i) => setInternet(i.checked) },
     { label: '작업 중에는 PC 절전 막기', type: 'checkbox', checked: settings.preventSleep, click: (i) => setPreventSleep(i.checked) },
     {
       label: 'Windows 시작 시 자동 실행', type: 'checkbox', checked: autoStartEnabled(), enabled: app.isPackaged,

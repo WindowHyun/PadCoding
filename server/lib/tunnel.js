@@ -59,6 +59,7 @@ export class Tunnel extends EventEmitter {
     this.wanted = false;
     this.state = 'stopped';
     this.url = '';
+    this.announced = false;
     this.retryTimer = null;
   }
 
@@ -108,6 +109,7 @@ export class Tunnel extends EventEmitter {
     if (this.pidFile) try { fs.unlinkSync(this.pidFile); } catch {}
     this.proc = null;
     this.url = '';
+    this.announced = false;
     this.#setState('stopped');
   }
 
@@ -122,6 +124,7 @@ export class Tunnel extends EventEmitter {
 
     this.#setState('starting');
     this.url = '';
+    this.announced = false;
     const proc = spawn(this.bin, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     this.proc = proc;
     if (this.pidFile && proc.pid) try { fs.writeFileSync(this.pidFile, String(proc.pid)); } catch {}
@@ -158,11 +161,11 @@ export class Tunnel extends EventEmitter {
         const isError = /\bERR\b/.test(line);
         if (isError && !/Cannot determine default/.test(line)) this.emit('log', line);
         // The address only counts when it is announced, never when an error line mentions a cloudflare host.
-        if (!isError && !this.isNamed && !this.url) {
+        if (!isError && !this.isNamed && !this.announced) {
           const m = line.match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/);
           if (m) this.#announce(m[0]);
         }
-        if (!isError && this.isNamed && !this.url && /Registered tunnel connection/.test(line)) this.#announce(this.fixedUrl || 'connected');
+        if (!isError && this.isNamed && !this.announced && /Registered tunnel connection/.test(line)) this.#announce(this.fixedUrl || 'connected');
       }
     };
     for (const stream of [proc.stdout, proc.stderr]) {
@@ -187,6 +190,7 @@ export class Tunnel extends EventEmitter {
       if (this.proc !== proc) return;
       this.proc = null;
       this.url = '';
+      this.announced = false;
       if (!this.wanted) return this.#setState('stopped');
       this.#setState('error');
       this.emit('log', `터널이 종료되었습니다 (코드 ${code}). 10초 뒤 다시 연결합니다.`);
@@ -196,6 +200,7 @@ export class Tunnel extends EventEmitter {
   }
 
   #announce(url) {
+    this.announced = true; // cloudflared reports several connections: announce once per start
     this.url = url === 'connected' ? '' : url;
     this.#setState('running');
     this.emit('url', this.url);

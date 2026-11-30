@@ -55,6 +55,11 @@ object ServerStore {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
     }
 
+    /** Name endings used on home routers and company networks (and Tailscale's .ts.net), never on the public internet. */
+    private val PRIVATE_SUFFIXES = listOf(
+        ".local", ".lan", ".home", ".home.arpa", ".internal", ".intranet", ".localdomain", ".fritz.box", ".ts.net",
+    )
+
     /** True for addresses where plain http is acceptable: this device, the home network, Tailscale. */
     fun isPrivateHost(rawHost: String): Boolean {
         val host = rawHost.trim().removePrefix("[").removeSuffix("]").lowercase()
@@ -77,7 +82,7 @@ object ServerStore {
         }
         // Names: a bare name (PC name, Tailscale short name), .local and .home.arpa are the home network,
         // .ts.net is Tailscale (encrypted anyway). Any other domain name is the internet and needs https.
-        return !host.contains('.') || host.endsWith(".local") || host.endsWith(".home.arpa") || host.endsWith(".ts.net")
+        return !host.contains('.') || PRIVATE_SUFFIXES.any { host.endsWith(it) }
     }
 
     /** http:// is only for private addresses; anything on the internet has to be https://. */

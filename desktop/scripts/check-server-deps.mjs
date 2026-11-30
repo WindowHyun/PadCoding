@@ -39,7 +39,9 @@ function install() {
     console.error(`server/node_modules를 바꾸지 못했습니다. 실행 중인 PadCoding 서버를 끄고 다시 시도하세요. (${e.code || e.message})`);
     process.exit(1);
   }
-  fs.rmSync(tmp, { recursive: true, force: true });
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) {
+    console.warn(`임시 폴더(${tmp})를 지우지 못했습니다. 다음 실행 때 지워집니다. (${e.code || e.message})`);
+  }
 }
 
 if (prod || missing().length) install();
