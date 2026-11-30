@@ -278,10 +278,11 @@ export function createPadServer({
       for (const ws of s.clients) if (ws.readyState === 1) ws.send(msg);
 
       // Explicit terminal notifications: OSC 9 / OSC 777, or a bare bell.
-      const osc = data.match(/\x1b\](?:9|777;notify);([^\x07\x1b]*)(?:\x07|\x1b\\)/);
+      const osc = data.match(/\x1b\](9|777;notify);([^\x07\x1b]*)(?:\x07|\x1b\\)/);
       if (osc) {
         // Text from the terminal can be anything: strip control characters, cut it short, and say where it came from.
-        const text = osc[1].replace(/^[^;]*;/, '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120);
+        const body = osc[1] === '9' ? osc[2] : osc[2].replace(/^[^;]*;/, ''); // OSC 777 is "title;body"
+        const text = body.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120);
         notify(s, text ? `[터미널] ${text}` : 'Claude Code 알림');
       }
       else if (data.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').includes('\x07')) {
@@ -451,6 +452,9 @@ export function createPadServer({
     }
 
     if (!device && !headerTokenOk(req)) {
+      if (!allowHeaderToken && req.headers['x-padcoding-token'] !== undefined) {
+        return send(res, 401, { error: '토큰 헤더 접속은 꺼져 있습니다. 서버를 PADCODING_ALLOW_HEADER_TOKEN=1 로 시작하세요.' });
+      }
       const stale = parseCookies(req).pc_sid || parseCookies(req).pc_token ? { 'Set-Cookie': clearCookies } : {};
       if (url.pathname === '/') {
         return send(res, 401, loginPage({ needOtp: external(req) }), 'text/html; charset=utf-8', stale);

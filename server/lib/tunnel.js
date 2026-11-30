@@ -144,10 +144,18 @@ export class Tunnel extends EventEmitter {
     if (this.pidFile && proc.pid) try { fs.writeFileSync(this.pidFile, `${proc.pid} ${process.pid}`); } catch {}
     const recent = [];
 
-    const onData = (buf) => {
-      if (this.proc !== proc) return; // output of a tunnel that was already replaced
-      const text = buf.toString();
-      for (const raw of text.split('\n')) {
+    // One parser per stream: a line can arrive split over two chunks, so the unfinished end is kept for the next one.
+    const lineParser = () => {
+      let carry = '';
+      return (buf) => {
+        if (this.proc !== proc) return; // output of a tunnel that was already replaced
+        const lines = (carry + buf.toString()).split('\n');
+        carry = lines.pop().slice(-4096);
+        onLines(lines);
+      };
+    };
+    const onLines = (lines) => {
+      for (const raw of lines) {
         const line = raw.trim().replace(/^\S+Z\s+/, '');
         if (!line) continue;
         recent.push(line);
@@ -162,8 +170,8 @@ export class Tunnel extends EventEmitter {
         if (!isError && this.isNamed && !this.url && /Registered tunnel connection/.test(line)) this.#announce(this.fixedUrl || 'connected');
       }
     };
-    proc.stdout.on('data', onData);
-    proc.stderr.on('data', onData);
+    proc.stdout.on('data', lineParser());
+    proc.stderr.on('data', lineParser());
 
     proc.on('error', (e) => {
       if (this.proc !== proc) return;

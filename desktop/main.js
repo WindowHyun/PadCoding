@@ -37,6 +37,17 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => main().catch(fail));
 }
 
+// A stray error in one connection must not end the running terminal sessions. It is written to error.log;
+// five in ten minutes means something is really wrong, and the app stops.
+const crashes = [];
+process.on('uncaughtException', (e) => {
+  try { fs.appendFileSync(path.join(CONFIG_DIR, 'error.log'), `${new Date().toISOString()} ${e?.stack || e}\n`, { mode: 0o600 }); } catch {}
+  const now = Date.now();
+  crashes.push(now);
+  while (crashes.length && now - crashes[0] > 10 * 60 * 1000) crashes.shift();
+  if (crashes.length >= 5) fail(new Error('같은 오류가 반복되어 PadCoding을 종료합니다. ~/.padcoding/error.log를 확인하세요.'));
+});
+
 // Anything that stops the app from starting is shown to the user, never swallowed.
 function fail(e) {
   dialog.showErrorBox('PadCoding를 시작할 수 없습니다', String(e?.message || e));
@@ -98,6 +109,7 @@ async function main() {
     pad = createPadServer({
       port: settings.port,
       configDir: CONFIG_DIR,
+      allowHeaderToken: process.env.PADCODING_ALLOW_HEADER_TOKEN === '1',
       tunnel: { namedToken: readNamedToken(), publicUrl: settings.publicUrl },
     });
     await pad.start();
