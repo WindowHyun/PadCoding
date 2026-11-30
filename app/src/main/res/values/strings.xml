@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">PadCoding</string>
     <string name="servers_title">서버</string>
-    <string name="servers_help">PC 서버 창에 나온 주소(토큰 포함)를 붙여 넣어 서버를 추가하세요. 태블릿 안에서 실행하려면 Termux에서 ~/padcoding-start.sh 를 켠 뒤 \"이 태블릿\"을 여세요.</string>
+    <string name="servers_help">PC의 PadCoding에 나온 QR을 찍거나, 주소(토큰 포함)를 붙여 넣어 서버를 추가하세요. 태블릿 안에서 실행하려면 Termux에서 ~/padcoding-start.sh 를 켠 뒤 \"이 태블릿\"을 여세요.</string>
     <string name="add_server">+ 서버 추가</string>
     <string name="add_local">+ 이 태블릿 (Termux)</string>
     <string name="empty_servers">아직 저장된 서버가 없습니다.</string>
@@ -19,4 +19,11 @@
     <string name="load_error_title">서버에 연결할 수 없습니다</string>
     <string name="retry">다시 시도</string>
     <string name="close">닫기</string>
+    <string name="scan_qr">QR로 추가</string>
+    <string name="scan_failed">QR을 읽지 못했습니다: %1$s</string>
+    <string name="scan_not_padcoding">PadCoding 접속 QR이 아닙니다.</string>
+    <string name="scan_exists">이미 추가된 서버입니다.</string>
+    <string name="scan_updated">\"%1$s\"의 인터넷 주소를 새 주소로 바꿨습니다.</string>
+    <string name="default_name_lan">내 PC</string>
+    <string name="default_name_internet">내 PC (인터넷)</string>
 </resources>

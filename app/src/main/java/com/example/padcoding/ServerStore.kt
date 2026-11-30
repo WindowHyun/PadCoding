@@ -26,16 +26,27 @@ object ServerStore {
     fun load(context: Context): MutableList<Server> {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "[]")
         val arr = JSONArray(raw)
-        return MutableList(arr.length()) { i ->
+        var legacy = false
+        val list = MutableList(arr.length()) { i ->
             val o = arr.getJSONObject(i)
-            Server(o.getString("id"), o.getString("name"), o.getString("baseUrl"), o.optString("token"))
+            val token = when {
+                o.has("tokenEnc") -> TokenCipher.decrypt(o.getString("tokenEnc"))
+                else -> o.optString("token").also { if (it.isNotEmpty()) legacy = true }
+            }
+            Server(o.getString("id"), o.getString("name"), o.getString("baseUrl"), token)
         }
+        // Older versions stored tokens in plain text: re-save them encrypted.
+        if (legacy) save(context, list)
+        return list
     }
 
     fun save(context: Context, servers: List<Server>) {
         val arr = JSONArray()
         for (s in servers) {
-            arr.put(JSONObject().put("id", s.id).put("name", s.name).put("baseUrl", s.baseUrl).put("token", s.token))
+            arr.put(
+                JSONObject().put("id", s.id).put("name", s.name).put("baseUrl", s.baseUrl)
+                    .put("tokenEnc", TokenCipher.encrypt(s.token))
+            )
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
     }

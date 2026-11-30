@@ -12,6 +12,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 /** Saved servers. Tap to open the terminal, long-press to edit or delete. */
 class MainActivity : AppCompatActivity() {
@@ -53,10 +56,47 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<View>(R.id.btn_add).setOnClickListener { showEditor(null) }
+        findViewById<View>(R.id.btn_scan).setOnClickListener { scanQr() }
         findViewById<View>(R.id.btn_local).setOnClickListener {
             showEditor(null, presetName = getString(R.string.local_name), presetUrl = "http://127.0.0.1:${ServerStore.DEFAULT_PORT}")
         }
         updateEmpty()
+    }
+
+    /** Scan the QR code shown by the PC (PadCoding tray app or server window). */
+    private fun scanQr() {
+        val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+        GmsBarcodeScanning.getClient(this, options).startScan()
+            .addOnSuccessListener { code -> onScanned(code.rawValue.orEmpty()) }
+            .addOnFailureListener { e ->
+                Toast.makeText(this, getString(R.string.scan_failed, e.localizedMessage ?: ""), Toast.LENGTH_LONG).show()
+            }
+    }
+
+    private fun onScanned(text: String) {
+        val parsed = ServerStore.parseAddress(text)
+        val token = parsed?.second
+        if (parsed == null || token == null) {
+            Toast.makeText(this, R.string.scan_not_padcoding, Toast.LENGTH_LONG).show()
+            return
+        }
+        val base = parsed.first
+        val https = base.startsWith("https://")
+        // Same server already saved: nothing to do.
+        if (servers.any { it.baseUrl == base && it.token == token }) {
+            Toast.makeText(this, R.string.scan_exists, Toast.LENGTH_SHORT).show()
+            return
+        }
+        // Internet address changed (temporary tunnels get a new URL on every start): update it.
+        val idx = servers.indexOfFirst { it.token == token && it.baseUrl.startsWith("https://") == https && https }
+        if (idx >= 0) {
+            servers[idx] = servers[idx].copy(baseUrl = base)
+            persist()
+            Toast.makeText(this, getString(R.string.scan_updated, servers[idx].name), Toast.LENGTH_LONG).show()
+            return
+        }
+        val name = getString(if (https) R.string.default_name_internet else R.string.default_name_lan)
+        showEditor(null, presetName = name, presetUrl = text)
     }
 
     private fun open(s: Server) {

@@ -57,8 +57,11 @@ button.accent { color: var(--accent); }
 .card .title { font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .card .sub { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card .kill { min-height: 40px; padding: 0 12px; color: var(--muted); }
-.tag { font-size: 11px; padding: 2px 7px; border-radius: 6px; background: var(--panel-2); color: var(--muted); font-weight: 500; }
+.tag { white-space: nowrap; font-size: 11px; padding: 2px 7px; border-radius: 6px; background: var(--panel-2); color: var(--muted); font-weight: 500; }
 .empty { color: var(--muted); padding: 24px 0; }
+.hint { color: var(--muted); font-size: 13px; margin: -4px 0 10px; }
+.tag.warn { color: var(--warn); }
+.card.current { border-color: var(--accent); }
 
 .path-row { display: flex; gap: 8px; margin-top: 8px; }
 .path-row input {
@@ -105,3 +108,6 @@ button.accent { color: var(--accent); }
   max-width: 90vw;
 }
 .keys button { font-variant-emoji: text; }
+
+#devices { grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); }
+#devices .title { flex-wrap: wrap; }

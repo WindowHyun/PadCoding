@@ -13,12 +13,18 @@
   <section id="home" class="view">
     <header class="bar">
       <div class="brand"><span class="dot"></span>PadCoding <span id="host" class="muted"></span></div>
-      <button id="btn-new" class="primary">+ 새 세션</button>
+      <div class="group">
+        <button id="btn-logout" class="ghost">로그아웃</button>
+        <button id="btn-new" class="primary">+ 새 세션</button>
+      </div>
     </header>
     <main class="scroll">
       <h2>실행 중인 세션</h2>
       <div id="sessions" class="list"></div>
       <p id="no-sessions" class="empty" hidden>실행 중인 세션이 없습니다. <b>+ 새 세션</b>으로 Claude Code를 시작하세요.</p>
+      <h2>접속한 기기</h2>
+      <p class="hint">이 서버에 로그인한 기기입니다. 모르는 기기가 있으면 해제하고, PC의 PadCoding에서 토큰을 재발급하세요.</p>
+      <div id="devices" class="list"></div>
     </main>
   </section>
 

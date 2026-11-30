@@ -32,8 +32,11 @@ function el(tag, props = {}, ...children) {
   return e;
 }
 
+// Server clock minus this device's clock, so "3 minutes ago" isn't skewed between devices.
+let clockSkew = 0;
+
 function ago(ts) {
-  const s = Math.round((Date.now() - ts) / 1000);
+  const s = Math.max(0, Math.round((Date.now() + clockSkew - ts) / 1000));
   if (s < 60) return '방금';
   if (s < 3600) return `${Math.floor(s / 60)}분 전`;
   if (s < 86400) return `${Math.floor(s / 3600)}시간 전`;
@@ -70,6 +73,7 @@ function route() {
     closeSocket();
     show('home');
     refreshSessions();
+    refreshDevices();
   }
 }
 window.addEventListener('hashchange', route);
@@ -81,6 +85,7 @@ async function refreshSessions() {
   try {
     if (!serverInfo) {
       serverInfo = await api('/api/info');
+      clockSkew = serverInfo.now - Date.now();
       $('#host').textContent = `· ${serverInfo.hostname}`;
     }
     const list = await api('/api/sessions');
@@ -114,8 +119,60 @@ async function refreshSessions() {
     toast(`서버에 연결할 수 없습니다: ${e.message}`);
   }
 }
-setInterval(() => { if (!views.home.hidden) refreshSessions(); }, 5000);
+setInterval(() => { if (!views.home.hidden) refreshSessions(); }, 15000);
 $('#btn-new').onclick = () => (location.hash = '#new');
+
+// ---------- devices ----------
+async function refreshDevices() {
+  let list;
+  try { list = await api('/api/devices'); } catch { return; }
+  const box = $('#devices');
+  box.replaceChildren();
+  list.sort((a, b) => b.current - a.current || b.lastSeen - a.lastSeen);
+  for (const d of list) {
+    const tags = [];
+    if (d.current) tags.push(el('span', { className: 'tag', textContent: '지금 이 기기' }));
+    if (d.mfa) tags.push(el('span', { className: 'tag warn', textContent: '인터넷' }));
+    const kill = el('button', { className: 'ghost kill', textContent: d.current ? '로그아웃' : '해제' });
+    kill.onclick = async () => {
+      if (!confirm(d.current ? '이 기기에서 로그아웃할까요?' : `'${d.name}' 기기의 접속을 해제할까요?`)) return;
+      await api(`/api/devices/${d.id}`, { method: 'DELETE' });
+      if (d.current) location.reload(); else refreshDevices();
+    };
+    box.append(el(
+      'div',
+      { className: `card${d.current ? ' current' : ''}` },
+      el('div', { className: 'info' },
+        el('div', { className: 'title' }, d.name, ...tags),
+        el('div', { className: 'sub', textContent: `${d.lastIp || ''} · 마지막 접속 ${ago(d.lastSeen)} · 로그인 ${new Date(d.createdAt).toLocaleDateString()}` })),
+      kill
+    ));
+  }
+}
+
+$('#btn-logout').onclick = async () => {
+  if (!confirm('이 기기에서 로그아웃할까요? 다시 접속하려면 토큰이 필요합니다.')) return;
+  await api('/api/logout', { method: 'POST' });
+  location.reload();
+};
+
+// ---------- live events: notifications and session changes ----------
+function startEvents() {
+  const es = new EventSource('/api/events');
+  es.addEventListener('sessions', () => { if (!views.home.hidden) refreshSessions(); });
+  es.addEventListener('notify', (ev) => {
+    const n = JSON.parse(ev.data);
+    const text = `${n.name}: ${n.message}`;
+    toast(text);
+    // In the Android app, also post a system notification (shown when the app is in the background).
+    try { window.PadCodingNative?.notify('PadCoding', text, n.session); } catch {}
+  });
+  es.onerror = () => {
+    // The browser retries by itself; if the login expired, reload to show the login page.
+    fetch('/api/info', { credentials: 'same-origin' }).then((r) => { if (r.status === 401) location.reload(); }).catch(() => {});
+  };
+}
+startEvents();
 
 // ---------- folder picker ----------
 let currentDir = null;

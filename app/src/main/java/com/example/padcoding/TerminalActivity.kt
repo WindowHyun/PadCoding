@@ -1,9 +1,11 @@
 package com.example.padcoding
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
@@ -13,6 +15,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 
 /**
@@ -24,7 +27,16 @@ class TerminalActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_URL = "url"
         const val EXTRA_NAME = "name"
+        const val EXTRA_SESSION = "session"
+
+        /** True while a terminal screen is on screen (then the page shows its own toasts). */
+        @Volatile var isVisible = false
     }
+
+    /** Login URL of the server this screen shows (used by notifications to come back here). */
+    val serverUrl: String get() = startUrl
+    private var pendingSession: String? = null
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     private lateinit var web: WebView
     private lateinit var errorView: View
@@ -42,6 +54,7 @@ class TerminalActivity : AppCompatActivity() {
         startUrl = intent.getStringExtra(EXTRA_URL) ?: run { finish(); return }
         origin = Uri.parse(startUrl).let { "${it.scheme}://${it.authority}" }
         title = intent.getStringExtra(EXTRA_NAME) ?: getString(R.string.app_name)
+        pendingSession = intent.getStringExtra(EXTRA_SESSION)
 
         errorView = findViewById(R.id.error)
         web = findViewById(R.id.web)
@@ -53,7 +66,12 @@ class TerminalActivity : AppCompatActivity() {
             setSupportZoom(false)
             builtInZoomControls = false
             loadWithOverviewMode = false
+            // Lets the server tell this app apart from browsers in the device list.
+            userAgentString = "$userAgentString PadCodingApp"
         }
+        // Keep the page (and its connection) running at full priority in the background.
+        if (Build.VERSION.SDK_INT >= 26) web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+        web.addJavascriptInterface(NativeBridge(this), "PadCodingNative")
         web.webViewClient = object : WebViewClient() {
             // Server pages stay in the app; any other link (e.g. Claude Code's login URL)
             // opens in the system browser.
@@ -75,6 +93,12 @@ class TerminalActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 view.requestFocus()
+                pendingSession?.let { id ->
+                    if (Uri.parse(url).path == "/") {
+                        view.evaluateJavascript("location.hash = '#s=$id'", null)
+                        pendingSession = null
+                    }
+                }
             }
         }
 
@@ -95,6 +119,35 @@ class TerminalActivity : AppCompatActivity() {
         })
 
         if (savedInstanceState != null) web.restoreState(savedInstanceState) else web.loadUrl(startUrl)
+
+        Notifier.ensureChannels(this)
+        if (Build.VERSION.SDK_INT >= 33 && !Notifier.canPost(this)) {
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    // A notification was tapped while this screen already exists.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val url = intent.getStringExtra(EXTRA_URL) ?: return
+        val session = intent.getStringExtra(EXTRA_SESSION)
+        if (url == startUrl) {
+            if (session != null) web.evaluateJavascript("location.hash = '#s=$session'", null)
+        } else {
+            setIntent(intent)
+            recreate()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        isVisible = true
+        ConnectionService.start(this, startUrl, title.toString())
+    }
+
+    override fun onStop() {
+        isVisible = false
+        super.onStop()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -113,6 +166,7 @@ class TerminalActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (isFinishing) ConnectionService.stop(this)
         if (::web.isInitialized) web.destroy()
         super.onDestroy()
     }
