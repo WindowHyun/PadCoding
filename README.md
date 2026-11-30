@@ -50,24 +50,28 @@ http://192.168.0.10:7681/?token=AbCd...
 
 Claude Code는 Android용 빌드가 없습니다. 그래서 Termux 안에 Ubuntu를 깔고 그 안에서 실행합니다. **실험적 기능**이고, 기기에 따라 설치 중에 문제가 생길 수 있습니다.
 
-1. **F-Droid**나 GitHub에서 [Termux](https://github.com/termux/termux-app/releases)를 설치합니다. Play 스토어 버전은 오래되어 쓰면 안 됩니다.
-2. `server` 폴더에서 `node_modules`를 뺀 나머지를 태블릿의 `Download/padcoding-server`로 복사합니다. USB나 클라우드 등 편한 방법을 쓰면 됩니다.
-3. Termux에서:
+1. **F-Droid**나 GitHub에서 [Termux](https://github.com/termux/termux-app/releases)를 설치합니다(태블릿은 보통 `arm64-v8a` 파일). Play 스토어 버전은 오래되어 쓰면 안 됩니다.
+   - Play 프로텍트 경고가 뜨면 **세부정보 더보기 → 무시하고 설치**를 누릅니다.
+   - 설치 후 Termux를 한 번 열어 첫 준비가 끝나고 `$` 프롬프트가 나올 때까지 기다립니다.
+2. Termux에서 이 저장소를 받아 설치 스크립트를 실행합니다. 10~20분 걸립니다.
    ```sh
-   termux-setup-storage            # 저장소 권한 허용
-   cp -r ~/storage/downloads/padcoding-server ~/padcoding-server
-   bash ~/padcoding-server/setup-termux.sh    # 10~20분 걸립니다
+   pkg install -y git
+   git clone https://github.com/WindowHyun/PadCoding.git
+   bash PadCoding/server/setup-termux.sh
    ```
-4. 서버를 켜고 Claude Code에 로그인합니다.
+3. 서버를 켜고 Claude Code에 로그인합니다.
    ```sh
    ~/padcoding-start.sh
    ```
    출력된 토큰을 복사해 둡니다. 서버가 도는 동안 Termux는 닫지 말고 홈 버튼으로 나가세요.
-5. PadCoding 앱에서 **+ 이 태블릿 (Termux)**를 누르고 토큰을 붙여 넣은 뒤 엽니다. 처음 Claude Code를 시작하면 로그인 안내가 나옵니다.
+4. PadCoding 앱에서 **+ 이 태블릿 (Termux)**를 누르고 토큰을 붙여 넣은 뒤 엽니다. 처음 Claude Code를 시작하면 로그인 안내가 나옵니다.
+5. 로그인 화면의 링크를 누르면 브라우저가 열립니다. 로그인 후 받은 코드는 **입력창**에 붙여 넣어 보내면 됩니다.
 
-6. 로그인 화면의 링크를 누르면 브라우저가 열립니다. 로그인 후 받은 코드는 **입력창**에 붙여 넣어 보내면 됩니다.
-
-**업데이트**: 새 `server` 파일을 `~/padcoding-server`에 덮어쓴 뒤, Termux에서 서버를 Ctrl+C로 끄고 `bash ~/padcoding-server/setup-termux.sh && ~/padcoding-start.sh`를 실행합니다. 다시 실행해도 이미 설치된 부분은 건너뜁니다.
+**업데이트**: Termux에서 서버를 Ctrl+C로 끄고 아래를 실행합니다. 다시 실행해도 이미 설치된 부분은 건너뛰고, 토큰도 그대로 유지됩니다.
+```sh
+cd ~/PadCoding && git pull
+bash server/setup-termux.sh && ~/padcoding-start.sh
+```
 
 > Android가 백그라운드의 Termux를 종료할 수 있습니다. 설정 → 앱 → Termux → 배터리에서 "제한 없음"으로 바꿔 주세요.
 
