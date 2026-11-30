@@ -33,6 +33,7 @@ proot-distro login ubuntu --bind "$SRC:/mnt/padcoding-src" -- bash -e -c '
   mkdir -p /opt/padcoding/public
   cp /mnt/padcoding-src/server.js /mnt/padcoding-src/package.json /opt/padcoding/
   cp /mnt/padcoding-src/public/* /opt/padcoding/public/
+  rm -rf /opt/padcoding/lib && cp -r /mnt/padcoding-src/lib /opt/padcoding/lib
   cd /opt/padcoding
   npm install --foreground-scripts
   # node-pty는 이 기기에서 직접 빌드해야 합니다

@@ -138,7 +138,7 @@ export function createPadServer({
 } = {}) {
   const events = new EventEmitter();
   const auth = new Auth(configDir, { envToken });
-  const tunnel = new Tunnel({ port, ...tunnelOpts });
+  const tunnel = new Tunnel({ port, pidFile: path.join(configDir, 'tunnel.pid'), ...tunnelOpts });
   const sessions = new Map();
   const eventClients = new Set(); // SSE responses
   let httpServer = null;

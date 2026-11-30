@@ -5,7 +5,7 @@
 // Events: 'state' (stopped|starting|running|error|missing), 'url' (public base URL), 'log' (line)
 
 import fs from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 
 const IS_WIN = process.platform === 'win32';
@@ -22,9 +22,32 @@ export function findCloudflared(explicit) {
   return known.find((p) => p && fs.existsSync(p)) || 'cloudflared';
 }
 
+/**
+ * If PadCoding was killed hard last time, its cloudflared may still be running.
+ * Stop it, but only if that PID still belongs to a cloudflared process.
+ */
+function killLeftover(pidFile) {
+  let pid;
+  try { pid = Number(fs.readFileSync(pidFile, 'utf8').trim()); } catch { return; }
+  try { fs.unlinkSync(pidFile); } catch {}
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  try {
+    if (IS_WIN) {
+      const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
+      if (!/^"cloudflared\.exe"/i.test(out.trim())) return;
+    } else {
+      const comm = fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim();
+      if (comm !== 'cloudflared') return;
+    }
+    process.kill(pid);
+  } catch {}
+}
+
 export class Tunnel extends EventEmitter {
-  constructor({ port, namedToken = '', publicUrl = '', cloudflared } = {}) {
+  constructor({ port, namedToken = '', publicUrl = '', cloudflared, pidFile = '' } = {}) {
     super();
+    this.pidFile = pidFile;
+    if (pidFile) killLeftover(pidFile);
     this.port = port;
     this.namedToken = namedToken;
     this.fixedUrl = publicUrl.replace(/\/+$/, '');
@@ -37,6 +60,17 @@ export class Tunnel extends EventEmitter {
   }
 
   get isNamed() { return !!this.namedToken; }
+
+  /** Switch between quick and named tunnel; restarts it if it is running. */
+  configure({ namedToken = '', publicUrl = '' } = {}) {
+    const changed = namedToken !== this.namedToken || publicUrl.replace(/\/+$/, '') !== this.fixedUrl;
+    this.namedToken = namedToken;
+    this.fixedUrl = publicUrl.replace(/\/+$/, '');
+    if (changed && this.wanted) {
+      this.stop();
+      this.start();
+    }
+  }
 
   #setState(state) {
     if (this.state === state) return;
@@ -55,6 +89,7 @@ export class Tunnel extends EventEmitter {
     this.wanted = false;
     clearTimeout(this.retryTimer);
     if (this.proc) try { this.proc.kill(); } catch {}
+    if (this.pidFile) try { fs.unlinkSync(this.pidFile); } catch {}
     this.proc = null;
     this.url = '';
     this.#setState('stopped');
@@ -73,6 +108,7 @@ export class Tunnel extends EventEmitter {
     this.url = '';
     const proc = spawn(this.bin, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     this.proc = proc;
+    if (this.pidFile && proc.pid) try { fs.writeFileSync(this.pidFile, String(proc.pid)); } catch {}
     const recent = [];
 
     const onData = (buf) => {
