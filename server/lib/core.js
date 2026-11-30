@@ -175,6 +175,7 @@ export function createPadServer({
   const tunnel = new Tunnel({ port, pidFile: path.join(configDir, `tunnel-${port}.pid`), ...tunnelOpts });
   const external = (req) => isExternal(req, tunnel);
   const ipOf = (req) => clientIp(req, tunnel);
+  const renewed = new Map(); // device id -> when its cookie was last renewed
   const sessions = new Map();
   const eventClients = new Set(); // SSE responses
   let httpServer = null;
@@ -191,7 +192,7 @@ export function createPadServer({
     } catch {}
   }
 
-  auth.on('device', (e) => { audit('login', `${e.name} ${e.ip}${e.mfa ? ' internet+2fa' : ''}`); events.emit('device', e); });
+  auth.on('device', (e) => { audit(e.type === 'header-token' ? 'header-token' : 'login', `${e.name} ${e.ip}${e.mfa ? ' internet+2fa' : ''}`); events.emit('device', e); });
   auth.on('blocked', (e) => { audit('blocked', `${e.ip} ${e.what}`); events.emit('blocked', e); });
   auth.on('change', () => events.emit('change'));
 
@@ -204,8 +205,8 @@ export function createPadServer({
       try { res.end(); } catch {}
     }
   }
-  auth.on('revoked', ({ id }) => { audit('revoked', id); dropConnections((c) => c.deviceId === id); });
-  auth.on('revoked-all', () => { audit('token-rotated'); dropConnections(() => true); });
+  auth.on('revoked', ({ id }) => { renewed.delete(id); audit('revoked', id); dropConnections((c) => c.deviceId === id); });
+  auth.on('revoked-all', () => { renewed.clear(); audit('token-rotated'); dropConnections(() => true); });
   auth.on('revoked-mfa', () => { audit('2fa-reset'); dropConnections((c) => c.mfa); });
   tunnel.on('state', (s) => events.emit('tunnel', { state: s, url: tunnel.url }));
   tunnel.on('url', (u) => {
@@ -416,7 +417,6 @@ export function createPadServer({
   }
 
   /** Signed-in devices get a fresh cookie about once a day, so "unused for N days" is what ends a login. */
-  const renewed = new Map();
   function renewCookie(req, res, device) {
     const now = Date.now();
     if (now - (renewed.get(device.id) || 0) < 24 * 60 * 60 * 1000) return;

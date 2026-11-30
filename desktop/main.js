@@ -50,7 +50,8 @@ process.on('uncaughtException', (e) => {
 
 // Anything that stops the app from starting is shown to the user, never swallowed.
 function fail(e) {
-  dialog.showErrorBox('PadCoding를 시작할 수 없습니다', String(e?.message || e));
+  try { pad?.stop(); } catch {} // end the shells and the tunnel too, never leave them running without the app
+  dialog.showErrorBox('PadCoding을 시작할 수 없습니다', String(e?.message || e));
   app.exit(1);
 }
 
@@ -115,7 +116,7 @@ async function main() {
     await pad.start();
   } catch (e) {
     const busy = e.code === 'EADDRINUSE';
-    dialog.showErrorBox('PadCoding를 시작할 수 없습니다', busy
+    dialog.showErrorBox('PadCoding을 시작할 수 없습니다', busy
       ? `${settings.port} 포트를 다른 프로그램이 쓰고 있습니다.\nstart-pc.bat 서버 창이 켜져 있다면 닫고 다시 실행하세요.`
       : e.message);
     app.exit(1);
