@@ -53,7 +53,11 @@ process.on('uncaughtException', (e) => {
   const now = Date.now();
   crashes.push(now);
   while (crashes.length && now - crashes[0] > 10 * 60 * 1000) crashes.shift();
-  if (crashes.length >= 5) { console.error('[오류] 10분 안에 5번 반복되어 서버를 종료합니다.'); process.exit(1); }
+  if (crashes.length >= 5) {
+    console.error('[오류] 10분 안에 5번 반복되어 서버를 종료합니다.');
+    try { pad.stop(); } catch {} // sessions and the tunnel go down with it
+    process.exit(1);
+  }
 });
 process.on('unhandledRejection', (e) => console.error(`[오류] 처리되지 않은 거부: ${e?.stack || e}`));
 

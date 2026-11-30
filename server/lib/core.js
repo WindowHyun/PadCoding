@@ -436,12 +436,13 @@ export function createPadServer({
   function tryLogin(req, res, { token, otp }) {
     const ip = ipOf(req);
     const outside = external(req);
-    if (outside && auth.otpLocked()) {
-      return send(res, 429, loginPage({ error: '인증 코드가 너무 많이 틀려 인터넷 로그인을 잠시 막았습니다. 15분 뒤에 다시 시도하세요.', needOtp: true }), 'text/html; charset=utf-8');
-    }
     if (!auth.tokenOk(token)) {
       auth.noteFailure(ip, 'token');
       return send(res, 401, loginPage({ error: '토큰이 올바르지 않습니다.', needOtp: outside }), 'text/html; charset=utf-8');
+    }
+    // Only someone who knows the token gets this far, so the message can say why the code is not even tried.
+    if (outside && auth.otpLocked()) {
+      return send(res, 429, loginPage({ error: '인증 코드가 너무 많이 틀려 인터넷 로그인을 잠시 막았습니다. 15분 뒤에 다시 시도하세요.', needOtp: true }), 'text/html; charset=utf-8');
     }
     if (outside) {
       if (!otp) return send(res, 200, loginPage({ needOtp: true, token }), 'text/html; charset=utf-8');

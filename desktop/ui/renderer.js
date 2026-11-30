@@ -74,7 +74,7 @@ function render() {
   $('#show-token').textContent = tokenShown ? '숨기기' : '보기';
 
   // Internet
-  $('#internet-on').checked = s.internet.enabled;
+  $('#internet-on').checked = s.internet.enabled && !s.internet.tokenLost; // nothing runs while the token cannot be read
   let msg = NET_STATE[s.internet.state] || '';
   if (s.internet.state === 'running' && !s.internet.url) msg = 'Cloudflare 터널이 연결되었습니다. 지정한 고정 주소로 접속하세요.';
   if (s.internet.state === 'running' && s.internet.url && !s.internet.named) msg += ' 임시 주소라서 PadCoding을 다시 켜면 바뀝니다. 바뀌면 앱에서 QR을 다시 찍으면 주소만 갱신됩니다.';

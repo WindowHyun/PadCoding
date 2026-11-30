@@ -173,6 +173,8 @@ function startEvents() {
   };
 }
 startEvents();
+// A terminal kept open for days makes no other request: touch the server now and then so the login is renewed.
+setInterval(() => { fetch('/api/info', { credentials: 'same-origin' }).catch(() => {}); }, 6 * 60 * 60 * 1000);
 
 // ---------- folder picker ----------
 let currentDir = null;

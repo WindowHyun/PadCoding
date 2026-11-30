@@ -75,9 +75,9 @@ object ServerStore {
                 (n[0] == 169 && n[1] == 254) ||
                 (n[0] == 100 && n[1] in 64..127)
         }
-        // Names: .local and .home.arpa are the home network, .ts.net is Tailscale (encrypted anyway).
-        // Bare names and other suffixes can resolve to anything through DNS search domains, so they need https.
-        return host.endsWith(".local") || host.endsWith(".home.arpa") || host.endsWith(".ts.net")
+        // Names: a bare name (PC name, Tailscale short name), .local and .home.arpa are the home network,
+        // .ts.net is Tailscale (encrypted anyway). Any other domain name is the internet and needs https.
+        return !host.contains('.') || host.endsWith(".local") || host.endsWith(".home.arpa") || host.endsWith(".ts.net")
     }
 
     /** http:// is only for private addresses; anything on the internet has to be https://. */

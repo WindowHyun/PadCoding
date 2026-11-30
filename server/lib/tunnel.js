@@ -130,12 +130,24 @@ export class Tunnel extends EventEmitter {
     // One parser per stream: a line can arrive split over two chunks, so the unfinished end is kept for the next one.
     const lineParser = () => {
       let carry = '';
-      return (buf) => {
+      let timer = null;
+      const flush = () => {
+        clearTimeout(timer);
+        if (!carry || this.proc !== proc) return;
+        const last = carry;
+        carry = '';
+        onLines([last]);
+      };
+      const onChunk = (buf) => {
         if (this.proc !== proc) return; // output of a tunnel that was already replaced
+        clearTimeout(timer);
         const lines = (carry + buf.toString()).split('\n');
         carry = lines.pop().slice(-4096);
         onLines(lines);
+        if (carry) timer = setTimeout(flush, 1000); // a last line without a newline is still a line
       };
+      onChunk.flush = flush;
+      return onChunk;
     };
     const onLines = (lines) => {
       for (const raw of lines) {
@@ -153,8 +165,11 @@ export class Tunnel extends EventEmitter {
         if (!isError && this.isNamed && !this.url && /Registered tunnel connection/.test(line)) this.#announce(this.fixedUrl || 'connected');
       }
     };
-    proc.stdout.on('data', lineParser());
-    proc.stderr.on('data', lineParser());
+    for (const stream of [proc.stdout, proc.stderr]) {
+      const parse = lineParser();
+      stream.on('data', parse);
+      stream.on('end', parse.flush);
+    }
 
     proc.on('error', (e) => {
       if (this.proc !== proc) return;

@@ -24,8 +24,21 @@ function install() {
     console.error('server 의존성을 설치하지 못했습니다. 기존 server/node_modules는 그대로 두었습니다.');
     process.exit(1);
   }
-  fs.rmSync(path.join(server, 'node_modules'), { recursive: true, force: true });
-  fs.renameSync(path.join(tmp, 'node_modules'), path.join(server, 'node_modules'));
+  // Swap by renaming, so the old folder can be put back if something (a running server, a virus scanner) holds it.
+  const live = path.join(server, 'node_modules');
+  const aside = path.join(tmp, 'old-node_modules');
+  try {
+    if (fs.existsSync(live)) fs.renameSync(live, aside);
+    try {
+      fs.renameSync(path.join(tmp, 'node_modules'), live);
+    } catch (e) {
+      if (fs.existsSync(aside)) fs.renameSync(aside, live);
+      throw e;
+    }
+  } catch (e) {
+    console.error(`server/node_modules를 바꾸지 못했습니다. 실행 중인 PadCoding 서버를 끄고 다시 시도하세요. (${e.code || e.message})`);
+    process.exit(1);
+  }
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
