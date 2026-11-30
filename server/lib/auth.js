@@ -15,6 +15,7 @@ import { generateSecret, verifyTotp } from './totp.js';
 
 const MIN_TOKEN_LENGTH = 16;
 const MAX_FAILURES = 10;          // per client
+const MAX_PEER_FAILURES = 100;   // everything arriving over one connection address (a tunnel, or a LAN client faking addresses)
 const MAX_OTP_FAILURES = 20;      // all clients together: stops spreading guesses over many addresses
 const FAILURE_WINDOW = 15 * 60 * 1000;
 const BLOCK_TIME = 15 * 60 * 1000;
@@ -209,9 +210,9 @@ export class Auth extends EventEmitter {
   }
 
   // ---------- brute-force protection ----------
-  isBlocked(ip) {
-    const f = this.failures.get(rateKey(ip));
-    return !!f && f.blockedUntil > Date.now();
+  isBlocked(ip, peer = ip) {
+    const now = Date.now();
+    return [rateKey(ip), `peer:${rateKey(peer)}`].some((k) => (this.failures.get(k)?.blockedUntil ?? 0) > now);
   }
 
   /** Too many wrong authenticator codes overall: internet logins wait, whoever asks. */
@@ -219,16 +220,21 @@ export class Auth extends EventEmitter {
     return this.otpFailures.lockedUntil > Date.now();
   }
 
-  noteFailure(ip, what) {
+  /**
+   * `ip` is the client as far as we can tell (it can be a forwarded address); `peer` is who actually connected.
+   * Counting both means a client that invents addresses still runs into the limit of the connection it uses.
+   */
+  noteFailure(ip, what, peer = ip) {
     const now = Date.now();
-    const key = rateKey(ip);
-    let f = this.failures.get(key);
-    if (!f || now - f.first > FAILURE_WINDOW) f = { count: 0, first: now, blockedUntil: 0 };
-    f.count++;
-    this.failures.set(key, f);
-    if (f.count >= MAX_FAILURES && f.blockedUntil <= now) {
-      f.blockedUntil = now + BLOCK_TIME;
-      this.emit('blocked', { ip, count: f.count, what });
+    for (const [key, max, shown] of [[rateKey(ip), MAX_FAILURES, ip], [`peer:${rateKey(peer)}`, MAX_PEER_FAILURES, peer]]) {
+      let f = this.failures.get(key);
+      if (!f || now - f.first > FAILURE_WINDOW) f = { count: 0, first: now, blockedUntil: 0 };
+      f.count++;
+      this.failures.set(key, f);
+      if (f.count >= max && f.blockedUntil <= now) {
+        f.blockedUntil = now + BLOCK_TIME;
+        this.emit('blocked', { ip: shown, count: f.count, what });
+      }
     }
 
     if (what === 'otp') {

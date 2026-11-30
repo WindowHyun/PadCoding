@@ -293,8 +293,10 @@ export function createPadServer({
       // Explicit terminal notifications: OSC 9 / OSC 777, or a bare bell.
       let notified = false;
       for (const m of data.matchAll(/\x1b\](9|777;notify);([^\x07\x1b]*)(?:\x07|\x1b\\)/g)) {
-        // OSC 9;4 is a progress report ("9;4;1;50", ConEmu/Windows Terminal): that is not a message for a person.
-        if (m[1] === '9' && /^4(;|$)/.test(m[2])) continue;
+        // OSC 9;<number>;... are ConEmu/Windows Terminal commands (progress "9;4;1;50", current folder "9;9;C:\\proj" on every
+        // prompt ...), not messages for a person. Free text is.
+
+        if (m[1] === '9' && /^\d+(;|$)/.test(m[2])) continue;
         // Text from the terminal can be anything: strip control characters, cut it short, and say where it came from.
         const body = m[1] === '9' ? m[2] : m[2].replace(/^[^;]*;/, ''); // OSC 777 is "title;body"
         const text = body.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120);
@@ -408,7 +410,7 @@ export function createPadServer({
       }
       return true;
     }
-    auth.noteFailure(ip, 'token');
+    auth.noteFailure(ip, 'token', req.socket.remoteAddress);
     return false;
   }
 
@@ -442,7 +444,7 @@ export function createPadServer({
     const ip = ipOf(req);
     const outside = external(req);
     if (!auth.tokenOk(token)) {
-      auth.noteFailure(ip, 'token');
+      auth.noteFailure(ip, 'token', req.socket.remoteAddress);
       return send(res, 401, loginPage({ error: '토큰이 올바르지 않습니다.', needOtp: outside }), 'text/html; charset=utf-8');
     }
     // Only someone who knows the token gets this far, so the message can say why the code is not even tried.
@@ -452,7 +454,7 @@ export function createPadServer({
     if (outside) {
       if (!otp) return send(res, 200, loginPage({ needOtp: true, token }), 'text/html; charset=utf-8');
       if (!auth.checkOtp(otp)) {
-        auth.noteFailure(ip, 'otp');
+        auth.noteFailure(ip, 'otp', req.socket.remoteAddress);
         return send(res, 401, loginPage({ error: '인증 코드가 올바르지 않습니다.', needOtp: true, token }), 'text/html; charset=utf-8');
       }
     }
@@ -469,7 +471,7 @@ export function createPadServer({
     // Someone who is already signed in is never locked out by what others do from the same address.
     const device = currentDevice(req);
     if (device) renewCookie(req, res, device);
-    if (!device && auth.isBlocked(ip)) {
+    if (!device && auth.isBlocked(ip, req.socket.remoteAddress)) {
       return send(res, 429, '잘못된 토큰이나 인증 코드가 너무 많이 입력되어 잠시 차단되었습니다. 15분 뒤에 다시 시도하세요.', 'text/plain; charset=utf-8');
     }
 
@@ -637,7 +639,7 @@ export function createPadServer({
     httpServer.on('upgrade', (req, socket, head) => {
       const url = new URL(req.url, 'http://localhost');
       const device = currentDevice(req);
-      if (!device && auth.isBlocked(ipOf(req))) {
+      if (!device && auth.isBlocked(ipOf(req), req.socket.remoteAddress)) {
         socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
         return socket.destroy();
       }

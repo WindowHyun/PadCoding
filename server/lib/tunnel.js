@@ -136,10 +136,12 @@ export class Tunnel extends EventEmitter {
       let timer = null;
       const flush = () => {
         clearTimeout(timer);
-        if (!carry || this.proc !== proc) return;
+        if (!carry) return;
         const last = carry;
         carry = '';
-        onLines([last]);
+        if (this.proc === proc) return onLines([last]);
+        // The tunnel already exited (not replaced): its last words may be the reason, so keep error text.
+        if (this.proc === null && /\bERR\b/.test(last)) this.emit('log', last.trim());
       };
       const onChunk = (buf) => {
         if (this.proc !== proc) return; // output of a tunnel that was already replaced

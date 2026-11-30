@@ -13,9 +13,9 @@ const needed = ['qrcode', 'ws', 'node-pty', '@xterm/xterm', '@xterm/addon-fit', 
 const missing = () => needed.filter((m) => !fs.existsSync(path.join(server, 'node_modules', ...m.split('/'))));
 const prod = process.argv.includes('--prod');
 
-/** An install that cannot be done (offline, folder in use) is only fatal if there is nothing usable already. */
+/** An install that cannot be done (offline, folder in use) only stops a release build, or a start with nothing installed. */
 function giveUp(message) {
-  if (missing().length) {
+  if (prod || missing().length) { // a release build must not quietly ship whatever happens to be installed
     console.error(message);
     process.exit(1);
   }
