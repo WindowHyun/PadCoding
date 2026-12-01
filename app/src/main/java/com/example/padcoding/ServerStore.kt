@@ -62,29 +62,37 @@ object ServerStore {
         ".local", ".lan", ".home.arpa", ".internal", ".localdomain", ".fritz.box", ".ts.net",
     )
 
-    // hex groups with ':' (at least two ':'), optionally ending in a dotted IPv4: the only shape of an IPv6 literal
-    private val IPV6_SHAPE = Regex("^(?:[0-9a-f]{0,4}:){2,7}(?:[0-9a-f]{1,4}|\\d{1,3}(?:\\.\\d{1,3}){3})$")
     private val DOTTED_TAIL = Regex("(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
+    private val HEX_GROUP = Regex("^[0-9a-f]{1,4}$")
 
-    /** The IPv4 address inside an IPv4-mapped IPv6 literal (::ffff:a.b.c.d in any spelling), or null. Pure parsing: no lookups. */
-    private fun mappedIpv4(host: String): String? {
-        if (!IPV6_SHAPE.matches(host)) return null
+    /** The 8 groups of an IPv6 literal (with `::` and an optional dotted IPv4 tail), or null if it is not one. Pure parsing. */
+    private fun parseIpv6(host: String): List<Int>? {
+        if (host.count { it == ':' } < 2) return null
         var h = host
         DOTTED_TAIL.find(h)?.let { m ->
-            val o = m.groupValues.drop(1).map { it.toInt() }
-            if (o.any { it > 255 } || m.groupValues.drop(1).any { it.length > 1 && it.startsWith('0') }) return null // same rule as plain IPv4
+            val parts = m.groupValues.drop(1)
+            if (parts.any { it.length > 1 && it.startsWith('0') }) return null // same rule as plain IPv4
+            val o = parts.map { it.toInt() }
+            if (o.any { it > 255 }) return null
             h = h.substring(0, m.range.first) + Integer.toHexString((o[0] shl 8) or o[1]) + ":" + Integer.toHexString((o[2] shl 8) or o[3])
         }
         val halves = h.split("::")
         if (halves.size > 2) return null
-        val head = if (halves[0].isEmpty()) emptyList() else halves[0].split(':')
-        val tail = if (halves.size == 1 || halves[1].isEmpty()) emptyList() else halves[1].split(':')
+        fun groups(s: String): List<String> = if (s.isEmpty()) emptyList<String>() else s.split(':')
+        val head = groups(halves[0])
+        val tail: List<String> = if (halves.size == 2) groups(halves[1]) else emptyList<String>()
         val fill = 8 - head.size - tail.size
         if (if (halves.size == 1) fill != 0 else fill < 1) return null
-        val groups = (head + List(fill) { "0" } + tail).map { it.toIntOrNull(16) ?: return null }
-        if (groups.size != 8 || groups.any { it > 0xffff }) return null
-        if (groups.take(5).any { it != 0 } || groups[5] != 0xffff) return null
-        return "${groups[6] shr 8}.${groups[6] and 255}.${groups[7] shr 8}.${groups[7] and 255}"
+        val all = head + List(fill) { "0" } + tail
+        if (all.any { !HEX_GROUP.matches(it) }) return null
+        return all.map { it.toInt(16) }
+    }
+
+    /** The IPv4 address inside an IPv4-mapped IPv6 literal (::ffff:a.b.c.d in any spelling), or null. */
+    private fun mappedIpv4(host: String): String? {
+        val g = parseIpv6(host) ?: return null
+        if (g.take(5).any { it != 0 } || g[5] != 0xffff) return null
+        return "${g[6] shr 8}.${g[6] and 255}.${g[7] shr 8}.${g[7] and 255}"
     }
 
     /** True for addresses where plain http is acceptable: this device, the home network, Tailscale. */
@@ -95,9 +103,8 @@ object ServerStore {
         // IPv4 written as an IPv6 address (::ffff:192.168.0.5 or ::ffff:c0a8:5): judge the IPv4 part
         mappedIpv4(host)?.let { return isPrivateHost(it) }
         if (host.contains(':')) {
-            if (!IPV6_SHAPE.matches(host)) return false // not an IPv6 address at all
             // IPv6: link-local (fe80::/10) and unique local (fc00::/7, which includes Tailscale's fd7a:...)
-            val first = host.substringBefore(':').toIntOrNull(16) ?: return false
+            val first = (parseIpv6(host) ?: return false)[0]
             return (first and 0xffc0) == 0xfe80 || (first and 0xfe00) == 0xfc00
         }
         val parts = host.split('.')
