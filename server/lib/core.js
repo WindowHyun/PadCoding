@@ -440,11 +440,12 @@ export function createPadServer({
   }
 
   /** Signed-in devices get a fresh cookie about once a day, so "unused for N days" is what ends a login. */
-  function renewCookie(req, res, device) {
+  /** The Set-Cookie value that renews this device's login, or null if it was renewed within the last day. */
+  function renewal(req, device) {
     const now = Date.now();
-    if (now - (renewed.get(device.id) || 0) < 24 * 60 * 60 * 1000) return;
+    if (now - (renewed.get(device.id) || 0) < 24 * 60 * 60 * 1000) return null;
     renewed.set(device.id, now);
-    res.setHeader('Set-Cookie', sessionCookie(req, parseCookies(req).pc_sid, device.mfa ? COOKIE_DAYS.internet : COOKIE_DAYS.home));
+    return sessionCookie(req, parseCookies(req).pc_sid, device.mfa ? COOKIE_DAYS.internet : COOKIE_DAYS.home);
   }
 
   const clearCookies = ['pc_sid=; Path=/; Max-Age=0', 'pc_token=; Path=/; Max-Age=0'];
@@ -463,7 +464,11 @@ export function createPadServer({
     }
     if (outside) {
       if (!otp) return send(res, 200, loginPage({ needOtp: true, token }), 'text/html; charset=utf-8');
-      if (!auth.checkOtp(otp)) {
+      const ok = auth.checkOtp(otp);
+      if (ok === 'replay') {
+        return send(res, 401, loginPage({ error: '방금 쓴 코드입니다. 인증 앱에 다음 코드가 나올 때까지 기다린 뒤 입력하세요.', needOtp: true, token }), 'text/html; charset=utf-8');
+      }
+      if (!ok) {
         auth.noteFailure(ip, 'otp', req.socket.remoteAddress);
         return send(res, 401, loginPage({ error: '인증 코드가 올바르지 않습니다.', needOtp: true, token }), 'text/html; charset=utf-8');
       }
@@ -477,10 +482,14 @@ export function createPadServer({
   async function handle(req, res) {
     const url = new URL(req.url, 'http://localhost');
     const ip = ipOf(req);
-    if (crossSite(req)) return send(res, 403, { error: '다른 사이트에서 보낸 요청은 받지 않습니다' });
+    if (crossSite(req)) {
+      events.emit('log', `다른 출처 요청을 거부했습니다: Origin=${String(req.headers.origin).slice(0, 80)} Host=${String(req.headers.host).slice(0, 80)} Sec-Fetch-Site=${req.headers['sec-fetch-site'] || '-'}`);
+      return send(res, 403, { error: '다른 사이트에서 보낸 요청은 받지 않습니다' });
+    }
     // Someone who is already signed in is never locked out by what others do from the same address.
     const device = currentDevice(req);
-    if (device) renewCookie(req, res, device);
+    const fresh = device && renewal(req, device);
+    if (fresh) res.setHeader('Set-Cookie', fresh);
     if (!device && auth.isBlocked(ip, req.socket.remoteAddress)) {
       return send(res, 429, '잘못된 토큰이나 인증 코드가 너무 많이 입력되어 잠시 차단되었습니다. 15분 뒤에 다시 시도하세요.', 'text/plain; charset=utf-8');
     }
@@ -497,8 +506,12 @@ export function createPadServer({
     }
 
     if (!device && !headerTokenOk(req)) {
-      if (!allowHeaderToken && req.headers['x-padcoding-token'] !== undefined) {
+      const sent = req.headers['x-padcoding-token'];
+      if (sent !== undefined && !allowHeaderToken) {
         return send(res, 401, { error: '토큰 헤더 접속은 꺼져 있습니다. 서버를 PADCODING_ALLOW_HEADER_TOKEN=1 로 시작하세요.' });
+      }
+      if (typeof sent === 'string' && external(req) && auth.tokenOk(sent)) {
+        return send(res, 401, { error: '인터넷 접속(터널)이 켜져 있는 동안에는 토큰 헤더 접속을 쓸 수 없습니다.' });
       }
       // Only a cookie that is really invalid is cleared. A valid home-network cookie that is refused just
       // because this request looks like internet traffic must survive for when it is used at home again.
@@ -648,6 +661,8 @@ export function createPadServer({
       try { if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); else socket.destroy(); } catch {}
     });
     wss = new WebSocketServer({ noServer: true, maxPayload: MAX_INPUT });
+    // A terminal that stays on one WebSocket for weeks still gets its login renewed.
+    wss.on('headers', (headers, req) => { if (req.freshCookie) headers.push(`Set-Cookie: ${req.freshCookie}`); });
     httpServer.on('upgrade', (req, socket, head) => {
       let url;
       try { url = new URL(req.url, 'http://localhost'); } catch {
@@ -664,6 +679,7 @@ export function createPadServer({
         socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
         return socket.destroy();
       }
+      req.freshCookie = device && renewal(req, device);
       wss.handleUpgrade(req, socket, head, (ws) => attach(ws, s, device));
     });
     return new Promise((resolve, reject) => {

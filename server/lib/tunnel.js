@@ -23,6 +23,10 @@ export function findCloudflared(explicit) {
   return known.find((p) => p && fs.existsSync(p)) || 'cloudflared';
 }
 
+const alive = (pid) => {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+};
+
 /**
  * A process whose parent is gone (or was replaced by something that is not PadCoding). Used for the pid file of
  * older versions, which was shared by every PadCoding on the PC: a live tunnel of another PadCoding is not ours to stop.
@@ -31,14 +35,17 @@ export function findCloudflared(explicit) {
 function isOrphan(pid) {
   try {
     if (IS_WIN) {
-      const ps = execFileSync('powershell.exe', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').ParentProcessId`], { encoding: 'utf8', windowsHide: true, timeout: 15000 });
+      const ps = execFileSync('powershell.exe', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').ParentProcessId`], { encoding: 'utf8', windowsHide: true, timeout: 8000 });
       const ppid = Number(ps.trim());
       if (!Number.isInteger(ppid) || ppid <= 0) return false;
       const out = execFileSync('tasklist', ['/FI', `PID eq ${ppid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
       return !/^"(node|electron|padcoding)\.exe"/i.test(out.trim());
     }
     const ppid = Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).trim());
-    return ppid === 1 || ppid === 0;
+    if (ppid <= 1) return true;
+    // Re-parented to something that is not PadCoding (a subreaper in a container or proot): also an orphan.
+    const parent = execFileSync('ps', ['-o', 'comm=', '-p', String(ppid)], { encoding: 'utf8' }).trim();
+    return !/(^|\/)(node|electron|padcoding)/i.test(parent);
   } catch { return false; }
 }
 
@@ -50,10 +57,10 @@ function isOrphan(pid) {
 function killLeftover(pidFile, { onlyOrphan = false } = {}) {
   let pid;
   try { pid = Number(fs.readFileSync(pidFile, 'utf8').trim().split(/\s+/)[0]); } catch { return; }
+  if (!Number.isInteger(pid) || pid <= 0) { try { fs.unlinkSync(pidFile); } catch {} return; }
+  if (onlyOrphan && alive(pid) && !isOrphan(pid)) return; // someone still owns it: leave the file for them
   try { fs.unlinkSync(pidFile); } catch {}
-  if (!Number.isInteger(pid) || pid <= 0) return;
   try {
-    if (onlyOrphan && !isOrphan(pid)) return;
     if (IS_WIN) {
       const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
       if (!/^"cloudflared\.exe"/i.test(out.trim())) return;

@@ -145,7 +145,10 @@ export class Auth extends EventEmitter {
   checkOtp(code) {
     const t = this.ensureTotp();
     const step = verifyTotp(t.secret, code, { lastCounter: t.lastCounter });
-    if (step === null) return false;
+    if (step === null) {
+      // A right code that was already used is not a wrong guess: it must not count towards the lockout.
+      return verifyTotp(t.secret, code, { lastCounter: -1 }) !== null ? 'replay' : false;
+    }
     t.lastCounter = step;
     if (!t.used) { t.used = true; this.emit('change'); }
     this.#save('totp.json', t);
