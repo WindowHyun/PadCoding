@@ -238,7 +238,7 @@ export class Tunnel extends EventEmitter {
       if (!this.wanted) return this.#setState('stopped');
       this.#setState('error');
       this.emit('log', `터널이 종료되었습니다 (코드 ${code}). 10초 뒤 다시 연결합니다.`);
-      for (const line of recent) this.emit('log', `  ${line}`);
+      for (const line of recent) if (!/\bERR\b/.test(line)) this.emit('log', `  ${line}`); // errors were already reported as they came
       this.retryTimer = setTimeout(() => { if (this.wanted && !this.proc) this.#spawn(); }, 10000);
     });
   }

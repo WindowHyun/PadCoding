@@ -467,6 +467,7 @@ export function createPadServer({
       if (!otp) return send(res, 200, loginPage({ needOtp: true, token }), 'text/html; charset=utf-8');
       const ok = auth.checkOtp(otp);
       if (!ok && auth.isReplayedOtp(otp)) {
+        auth.noteFailure(ip, 'replay', req.socket.remoteAddress); // not a wrong guess for the overall limit, but not free either
         return send(res, 401, loginPage({ error: '방금 쓴 코드입니다. 인증 앱에 다음 코드가 나올 때까지 기다린 뒤 입력하세요.', needOtp: true, token }), 'text/html; charset=utf-8');
       }
       if (!ok) {
@@ -501,7 +502,9 @@ export function createPadServer({
     // Login: GET /?token=... (what the app opens) or the login form (POST /login).
     // The authenticator code is only taken from the form, so it never ends up in a URL.
     if (url.pathname === '/login' && req.method === 'POST') {
-      const form = new URLSearchParams(await readBody(req, 4096));
+      let body;
+      try { body = await readBody(req, 4096); } catch { return send(res, 413, { error: '요청이 너무 큽니다' }); }
+      const form = new URLSearchParams(body);
       return tryLogin(req, res, { token: form.get('token') || '', otp: form.get('otp') || '' });
     }
     if (url.pathname === '/' && req.method === 'GET' && url.searchParams.has('token')) {

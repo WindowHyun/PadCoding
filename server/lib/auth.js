@@ -80,9 +80,11 @@ export class Auth extends EventEmitter {
     try {
       fs.writeFileSync(tmp, text, { mode: 0o600 });
       fs.renameSync(tmp, file);
-    } catch {
-      // Windows can refuse to replace a file a virus scanner is looking at: write in place instead.
+    } catch (e) {
       try { fs.unlinkSync(tmp); } catch {} // never leave a half-written copy of a secret behind
+      // Only when Windows refuses to replace a file a virus scanner is looking at: write in place instead.
+      // Any other failure (disk full ...) must not touch the file that is still good.
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code) || !fs.existsSync(file)) throw e;
       fs.writeFileSync(file, text, { mode: 0o600 });
     }
   }
