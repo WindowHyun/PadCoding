@@ -83,6 +83,17 @@ button.accent { color: var(--accent); }
 .launch-path { font: 13px ui-monospace, Consolas, monospace; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 200px; }
 .launch-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 
+/* Bundled so Hangul is exactly two terminal cells wide on every device (served by the server, see core.js). */
+@font-face { font-family: 'PadCoding Mono'; src: url('/vendor/d2coding.woff2') format('woff2'); font-weight: 400; font-display: block; }
+@font-face { font-family: 'PadCoding Mono'; src: url('/vendor/d2coding-bold.woff2') format('woff2'); font-weight: 700; font-display: block; }
+
+#term-banner {
+  display: flex; gap: 12px; align-items: center; justify-content: space-between;
+  padding: 8px 12px; background: #4a3b16; color: #ffe3a3; border-bottom: 1px solid #6b5520; font-size: 14px;
+}
+#term-banner[hidden] { display: none; }
+#term-banner button { min-height: 34px; padding: 0 12px; font-size: 14px; }
+
 #term-wrap { flex: 1; min-height: 0; background: #0f0f12; padding: 6px 4px 0 8px; }
 #term { width: 100%; height: 100%; }
 

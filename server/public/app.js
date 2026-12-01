@@ -307,10 +307,14 @@ function openLink(uri) {
   else window.open(uri, '_blank', 'noopener');
 }
 
+// The bundled D2Coding draws Hangul exactly two cells wide; without it Korean text drifts apart on tablets.
+const FALLBACK_FONTS = '"JetBrains Mono", "D2Coding", "Cascadia Mono", Menlo, Consolas, "Noto Sans Mono CJK KR", monospace';
+const TERM_FONTS = `"PadCoding Mono", ${FALLBACK_FONTS}`;
+
 const term = new Terminal({
   // OSC 8 hyperlinks, e.g. Claude Code's login link whose visible text is shortened.
   linkHandler: { activate: (_event, uri) => openLink(uri), allowNonHttpProtocols: false },
-  fontFamily: '"JetBrains Mono", "D2Coding", "Cascadia Mono", Menlo, Consolas, "Noto Sans Mono CJK KR", monospace',
+  fontFamily: FALLBACK_FONTS, // switched to the bundled font once it has loaded (see below)
   fontSize: Number(store.get('fontSize')) || 15,
   cursorBlink: true,
   scrollback: 5000,
@@ -322,6 +326,10 @@ term.loadAddon(fit);
 // Plain-text URLs in the terminal can be tapped too.
 term.loadAddon(new WebLinksAddon.WebLinksAddon((_event, uri) => openLink(uri)));
 term.open($('#term'));
+// xterm measures the cell size when the font option changes, so switch only once the font is really there.
+Promise.all([document.fonts.load('16px "PadCoding Mono"'), document.fonts.load('bold 16px "PadCoding Mono"')])
+  .then(([regular]) => { if (regular.length) { term.options.fontFamily = TERM_FONTS; refit(); } })
+  .catch(() => {}); // the fallback fonts still work
 
 let ws = null;
 let sessionId = null;
@@ -348,6 +356,16 @@ function fixGlyphs(s) {
 }
 
 function setStatus(cls) { $('#term-status').className = `dot ${cls}`; }
+
+/** A dropped connection is said in words, not only by the colour of a dot. */
+function showDisconnected(on) {
+  $('#term-banner').hidden = !on;
+  if (on) {
+    $('#term-banner-text').textContent = retry > 1
+      ? `서버와 연결이 끊겼습니다. 다시 연결하는 중… (${retry}번째 시도)`
+      : '서버와 연결이 끊겼습니다. 다시 연결하는 중…';
+  }
+}
 
 // The server accepts messages up to 256 KB, so a big paste goes out in pieces (never splitting a surrogate pair).
 function sendRaw(data) {
@@ -378,6 +396,7 @@ term.onResize(sendSize);
 
 function closeSocket() {
   clearTimeout(retryTimer);
+  showDisconnected(false);
   sessionId = null;
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
 }
@@ -414,6 +433,7 @@ function connect() {
   sock.onopen = () => {
     retry = 0;
     setStatus('ok');
+    showDisconnected(false);
     sendSize();
   };
   sock.onmessage = (ev) => {
@@ -430,9 +450,10 @@ function connect() {
   sock.onclose = (ev) => {
     if (ws !== sock) return;
     ws = null;
-    if (ev.code === 4000 || sessionEnded) { setStatus('bad'); return; }
+    if (ev.code === 4000 || sessionEnded) { setStatus('bad'); showDisconnected(false); return; }
     setStatus('warn');
     const delay = Math.min(10000, 500 * 2 ** retry++);
+    showDisconnected(true);
     const mine = sessionId;
     retryTimer = setTimeout(async () => {
       try {
@@ -448,6 +469,13 @@ function connect() {
     }, delay);
   };
 }
+
+$('#term-retry').onclick = () => {
+  if (!sessionId || (ws && ws.readyState <= 1)) return;
+  clearTimeout(retryTimer);
+  retry = 0;
+  connect();
+};
 
 // Reconnect right away when the tablet wakes up or the app returns to foreground.
 document.addEventListener('visibilitychange', () => {

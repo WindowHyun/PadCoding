@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const server = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'server');
-const needed = ['qrcode', 'ws', 'node-pty', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-web-links'];
+const needed = ['qrcode', 'ws', 'node-pty', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-web-links', '@kfonts/d2coding'];
 const missing = () => needed.filter((m) => !fs.existsSync(path.join(server, 'node_modules', ...m.split('/'))));
 const prod = process.argv.includes('--prod');
 

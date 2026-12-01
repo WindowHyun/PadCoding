@@ -60,6 +60,9 @@ const STATIC = {
   '/vendor/xterm.css': ['node_modules/@xterm/xterm/css/xterm.css', 'text/css; charset=utf-8'],
   '/vendor/addon-fit.js': ['node_modules/@xterm/addon-fit/lib/addon-fit.js', 'text/javascript; charset=utf-8'],
   '/vendor/addon-web-links.js': ['node_modules/@xterm/addon-web-links/lib/addon-web-links.js', 'text/javascript; charset=utf-8'],
+  // A monospace font whose Hangul is exactly two cells wide: tablets have none, and Korean drifts apart without it.
+  '/vendor/d2coding.woff2': ['node_modules/@kfonts/d2coding/D2Coding.woff2', 'font/woff2'],
+  '/vendor/d2coding-bold.woff2': ['node_modules/@kfonts/d2coding/D2CodingBold.woff2', 'font/woff2'],
 };
 
 // ---------- small helpers ----------
@@ -412,7 +415,14 @@ export function createPadServer({
       .filter((e) => {
         if (e.isDirectory()) return true;
         if (!e.isSymbolicLink()) return false;
-        try { return fs.statSync(path.join(dir, e.name)).isDirectory(); } catch { return false; }
+        // Links must also be openable: Windows keeps old-name junctions (Cookies, My Documents, 시작 메뉴 ...)
+        // that point at real folders but refuse to be listed, so they would only lead to an error.
+        try {
+          const full = path.join(dir, e.name);
+          if (!fs.statSync(full).isDirectory()) return false;
+          fs.opendirSync(full).closeSync();
+          return true;
+        } catch { return false; }
       })
       .map((e) => e.name)
       .filter((n) => !['$RECYCLE.BIN', 'System Volume Information'].includes(n))
@@ -562,7 +572,8 @@ export function createPadServer({
       const [file, type] = STATIC[url.pathname];
       let body;
       try { body = fs.readFileSync(path.join(ROOT, file)); } catch { return send(res, 500, { error: '화면 파일을 읽을 수 없습니다. 설치가 온전한지 확인하세요.' }); } // no file paths in the answer
-      return send(res, 200, body, type);
+      // Fonts are large and never change, so the browser may keep them (only for this signed-in user).
+      return send(res, 200, body, type, type.startsWith('font/') ? { 'Cache-Control': 'private, max-age=2592000' } : {});
     }
 
     if (url.pathname === '/api/info' && req.method === 'GET') {

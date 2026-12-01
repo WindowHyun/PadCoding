@@ -47,7 +47,9 @@
         "from": "../server/node_modules",
         "to": "server/node_modules",
         "filter": [
-          "**/*"
+          "**/*",
+          "!@kfonts/d2coding/src/**",
+          "!@kfonts/d2coding/*.woff"
         ]
       }
     ],
