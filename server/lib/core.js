@@ -98,7 +98,8 @@ function clientIp(req, tunnel) {
 }
 
 function isHttps(req, tunnel) {
-  if (/https/.test(String(req.headers['cf-visitor'] || '')) && (isLoopback(req.socket.remoteAddress) || tunnel?.active)) return true;
+  // A client that fakes this header only gets a cookie its own browser then refuses over http: it hurts nobody else.
+  if (/https/.test(String(req.headers['cf-visitor'] || ''))) return true;
   return isLoopback(req.socket.remoteAddress) && req.headers['x-forwarded-proto'] === 'https';
 }
 
@@ -179,9 +180,7 @@ export function createPadServer({
   const tunnel = new Tunnel({ port, pidFile: path.join(configDir, `tunnel-${port}.pid`), ...tunnelOpts });
   const external = (req) => isExternal(req, tunnel);
   const ipOf = (req) => clientIp(req, tunnel);
-  // Everything a running tunnel carries is one connection to us, whichever address cloudflared connects from:
-  // that shared connection is never blocked as a whole (one visitor must not lock out the others).
-  const peerOf = (req) => (external(req) && tunnel.active ? '127.0.0.1' : req.socket.remoteAddress);
+  const peerOf = (req) => req.socket.remoteAddress;
   let lastCrossLog = 0; // the refusal is logged at most once a minute
   const renewed = new Map(); // device id -> when its cookie was last renewed
   const sessions = new Map();

@@ -57,7 +57,11 @@ async function killLeftover(pidFile, { onlyOrphan = false } = {}) {
   let pid;
   try { pid = Number(fs.readFileSync(pidFile, 'utf8').trim().split(/\s+/)[0]); } catch { return; }
   if (!Number.isInteger(pid) || pid <= 0) { try { fs.unlinkSync(pidFile); } catch {} return; }
-  if (onlyOrphan && alive(pid) && !(await isOrphan(pid))) return; // someone still owns it: leave the file for them
+  if (onlyOrphan && alive(pid)) {
+    if (!(await isOrphan(pid))) return; // someone still owns it: leave the file for them
+    // The lookup took a while: the file may have been rewritten meanwhile.
+    try { if (Number(fs.readFileSync(pidFile, 'utf8').trim().split(/\s+/)[0]) !== pid) return; } catch { return; }
+  }
   try { fs.unlinkSync(pidFile); } catch {}
   try {
     if (IS_WIN) {

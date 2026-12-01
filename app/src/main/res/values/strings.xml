@@ -29,9 +29,10 @@
     <string name="notif_public_title">PadCoding</string>
     <string name="notif_public_text">새 작업 알림이 있습니다</string>
     <string name="scan_token_restored">\"%1$s\"의 토큰을 다시 저장했습니다.</string>
-    <string name="scan_replace_message">이 서버의 토큰을 읽을 수 없습니다. 방금 찍은 QR의 주소와 토큰으로 바꿀까요?</string>
+    <string name="scan_replace_message">이 서버의 토큰을 읽을 수 없습니다. 주소와 토큰을 방금 찍은 QR의 것(%1$s)으로 바꿀까요?</string>
     <string name="scan_replace">바꾸기</string>
     <string name="scan_add_new">새로 추가</string>
+    <string name="scan_replaced">\"%1$s\"의 주소와 토큰을 새로 저장했습니다.</string>
     <string name="default_name_lan">내 PC</string>
     <string name="default_name_internet">내 PC (인터넷)</string>
 </resources>

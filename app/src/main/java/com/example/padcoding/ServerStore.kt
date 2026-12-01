@@ -62,13 +62,25 @@ object ServerStore {
         ".local", ".lan", ".home.arpa", ".internal", ".localdomain", ".fritz.box", ".ts.net",
     )
 
+    private val MAPPED_DOTTED = Regex("^(?:0:0:0:0:0:|::)ffff:(\\d{1,3}(?:\\.\\d{1,3}){3})$")
+    private val MAPPED_HEX = Regex("^(?:0:0:0:0:0:|::)ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$")
+
+    /** The IPv4 address inside an IPv4-mapped IPv6 literal, or null. */
+    private fun mappedIpv4(host: String): String? {
+        MAPPED_DOTTED.matchEntire(host)?.let { return it.groupValues[1] }
+        val m = MAPPED_HEX.matchEntire(host) ?: return null
+        val hi = m.groupValues[1].toInt(16)
+        val lo = m.groupValues[2].toInt(16)
+        return "${hi shr 8}.${hi and 255}.${lo shr 8}.${lo and 255}"
+    }
+
     /** True for addresses where plain http is acceptable: this device, the home network, Tailscale. */
     fun isPrivateHost(rawHost: String): Boolean {
         val host = rawHost.trim().removePrefix("[").removeSuffix("]").lowercase()
         if (host.isEmpty()) return false
         if (host == "localhost" || host == "::1") return true
-        // IPv4 written as an IPv6 address (::ffff:192.168.0.5): judge the IPv4 part
-        if (host.startsWith("::ffff:") && host.substringAfter("::ffff:").contains('.')) return isPrivateHost(host.substringAfter("::ffff:"))
+        // IPv4 written as an IPv6 address (::ffff:192.168.0.5 or ::ffff:c0a8:5): judge the IPv4 part
+        mappedIpv4(host)?.let { return isPrivateHost(it) }
         if (host.contains(':')) {
             // IPv6: link-local (fe80::/10) and unique local (fc00::/7, which includes Tailscale's fd7a:...)
             val first = host.substringBefore(':').toIntOrNull(16) ?: return false
