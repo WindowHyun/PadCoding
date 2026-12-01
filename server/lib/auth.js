@@ -32,7 +32,8 @@ function safeEqual(a, b) {
 
 /** Counting key for a client address: IPv6 clients can switch addresses freely inside their /64. */
 export function rateKey(ip = '') {
-  ip = String(ip).trim().replace(/%.*$/, '');
+  ip = String(ip ?? '').trim().replace(/%.*$/, '');
+  if (!ip) return 'unknown';
   if (!ip.includes(':')) return ip;
   // An IPv4 tail (::ffff:1.2.3.4, 64:ff9b::1.2.3.4) is just the last 32 bits: write it as two hex groups first.
   ip = ip.replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_m, a, b, c, d) =>
@@ -76,12 +77,12 @@ export class Auth extends EventEmitter {
     const file = this.#file(name);
     const tmp = `${file}.${process.pid}.tmp`;
     const text = JSON.stringify(value, null, 2);
-    fs.writeFileSync(tmp, text, { mode: 0o600 });
     try {
+      fs.writeFileSync(tmp, text, { mode: 0o600 });
       fs.renameSync(tmp, file);
     } catch {
       // Windows can refuse to replace a file a virus scanner is looking at: write in place instead.
-      try { fs.unlinkSync(tmp); } catch {}
+      try { fs.unlinkSync(tmp); } catch {} // never leave a half-written copy of a secret behind
       fs.writeFileSync(file, text, { mode: 0o600 });
     }
   }
@@ -142,13 +143,17 @@ export class Auth extends EventEmitter {
     return t;
   }
 
+  /** A right code that was already used: refused by checkOtp, but not a wrong guess (it must not count towards the lockout). */
+  isReplayedOtp(code) {
+    const t = this.ensureTotp();
+    return verifyTotp(t.secret, code, { lastCounter: -1 }) !== null;
+  }
+
+  /** True only for a fresh, correct code. */
   checkOtp(code) {
     const t = this.ensureTotp();
     const step = verifyTotp(t.secret, code, { lastCounter: t.lastCounter });
-    if (step === null) {
-      // A right code that was already used is not a wrong guess: it must not count towards the lockout.
-      return verifyTotp(t.secret, code, { lastCounter: -1 }) !== null ? 'replay' : false;
-    }
+    if (step === null) return false;
     t.lastCounter = step;
     if (!t.used) { t.used = true; this.emit('change'); }
     this.#save('totp.json', t);

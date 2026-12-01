@@ -179,6 +179,7 @@ export function createPadServer({
   const tunnel = new Tunnel({ port, pidFile: path.join(configDir, `tunnel-${port}.pid`), ...tunnelOpts });
   const external = (req) => isExternal(req, tunnel);
   const ipOf = (req) => clientIp(req, tunnel);
+  let lastCrossLog = 0; // the refusal is logged at most once a minute
   const renewed = new Map(); // device id -> when its cookie was last renewed
   const sessions = new Map();
   const eventClients = new Set(); // SSE responses
@@ -465,7 +466,7 @@ export function createPadServer({
     if (outside) {
       if (!otp) return send(res, 200, loginPage({ needOtp: true, token }), 'text/html; charset=utf-8');
       const ok = auth.checkOtp(otp);
-      if (ok === 'replay') {
+      if (!ok && auth.isReplayedOtp(otp)) {
         return send(res, 401, loginPage({ error: '방금 쓴 코드입니다. 인증 앱에 다음 코드가 나올 때까지 기다린 뒤 입력하세요.', needOtp: true, token }), 'text/html; charset=utf-8');
       }
       if (!ok) {
@@ -483,7 +484,10 @@ export function createPadServer({
     const url = new URL(req.url, 'http://localhost');
     const ip = ipOf(req);
     if (crossSite(req)) {
-      events.emit('log', `다른 출처 요청을 거부했습니다: Origin=${String(req.headers.origin).slice(0, 80)} Host=${String(req.headers.host).slice(0, 80)} Sec-Fetch-Site=${req.headers['sec-fetch-site'] || '-'}`);
+      if (Date.now() - lastCrossLog > 60000) {
+        lastCrossLog = Date.now();
+        events.emit('log', `다른 출처 요청을 거부했습니다: Origin=${String(req.headers.origin).slice(0, 80)} Host=${String(req.headers.host).slice(0, 80)} Sec-Fetch-Site=${req.headers['sec-fetch-site'] || '-'}`);
+      }
       return send(res, 403, { error: '다른 사이트에서 보낸 요청은 받지 않습니다' });
     }
     // Someone who is already signed in is never locked out by what others do from the same address.

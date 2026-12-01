@@ -69,8 +69,8 @@ object ServerStore {
         if (host == "localhost" || host == "::1") return true
         if (host.contains(':')) {
             // IPv6: link-local (fe80::/10) and unique local (fc00::/7, which includes Tailscale's fd7a:...)
-            return host.startsWith("fe8") || host.startsWith("fe9") || host.startsWith("fea") || host.startsWith("feb") ||
-                host.startsWith("fc") || host.startsWith("fd")
+            val first = host.substringBefore(':').toIntOrNull(16) ?: return false
+            return (first and 0xffc0) == 0xfe80 || (first and 0xfe00) == 0xfc00
         }
         val parts = host.split('.')
         if (parts.size == 4 && parts.all { it.isNotEmpty() && it.all(Char::isDigit) }) {
