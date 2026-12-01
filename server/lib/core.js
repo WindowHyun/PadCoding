@@ -135,12 +135,15 @@ function send(res, status, body, type = 'application/json; charset=utf-8', extra
 
 function readBody(req, limit = 1e5) {
   return new Promise((resolve, reject) => {
-    let data = '';
+    const chunks = [];
+    let size = 0;
     req.on('data', (c) => {
-      data += c;
-      if (data.length > limit) { reject(new Error('too large')); req.destroy(); }
+      size += c.length;
+      if (size > limit) { reject(new Error('too large')); req.destroy(); return; }
+      chunks.push(c);
     });
-    req.on('end', () => resolve(data));
+    // decoded once at the end: a multi-byte character (a Korean folder name) may be split across chunks
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
 }
@@ -202,6 +205,7 @@ export function createPadServer({
 
   auth.on('device', (e) => { audit(e.type === 'header-token' ? 'header-token' : 'login', `${e.name} ${e.ip}${e.mfa ? ' internet+2fa' : ''}`); events.emit('device', e); });
   auth.on('blocked', (e) => { audit('blocked', `${e.ip} ${e.what}`); events.emit('blocked', e); });
+  auth.on('damaged', ({ file }) => { audit('damaged-file', `${file} (copy kept as ${file}.bad)`); events.emit('log', `${file} 파일이 손상되어 새로 시작합니다. 원본은 ${file}.bad로 남겨 두었습니다.`); });
   auth.on('change', () => events.emit('change'));
 
   /** Signing a device out must also end what it already has open. */
@@ -371,13 +375,17 @@ export function createPadServer({
   }
 
   // ---------- folders ----------
+  let rootsCache = { at: 0, list: [] };
   function listRoots() {
     if (!IS_WIN) return ['/'];
+    // asking an unreachable network drive can take seconds and the server waits for it: ask at most every 30 s
+    if (Date.now() - rootsCache.at < 30000) return rootsCache.list;
     const roots = [];
     for (let c = 65; c <= 90; c++) {
       const d = String.fromCharCode(c) + ':\\';
       try { fs.accessSync(d); roots.push(d); } catch {}
     }
+    rootsCache = { at: Date.now(), list: roots };
     return roots;
   }
 

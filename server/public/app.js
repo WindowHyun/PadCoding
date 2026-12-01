@@ -11,8 +11,12 @@ async function api(path, opts = {}) {
     credentials: 'same-origin',
   });
   if (res.status === 401) { location.reload(); throw new Error('인증 필요'); }
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || res.statusText);
+  // Not every answer is JSON (the 429 notice is plain text, a proxy may send an HTML error page).
+  const raw = await res.text();
+  let data;
+  try { data = JSON.parse(raw); } catch { data = null; }
+  if (!res.ok) throw new Error((data && data.error) || raw.slice(0, 120) || res.statusText);
+  if (data === null) throw new Error('서버 응답을 읽을 수 없습니다');
   return data;
 }
 
@@ -351,15 +355,19 @@ async function openSession(id) {
   retry = 0;
   try {
     const list = await api('/api/sessions');
+    if (sessionId !== id) return; // the user went somewhere else while this was loading
     const info = list.find((s) => s.id === id);
     if (!info) { toast('세션이 종료되었거나 없습니다'); location.replace('#'); return; }
     $('#term-title').textContent = `${info.name} — ${KIND_LABEL[info.kind] || info.kind}`;
-  } catch {}
-  requestAnimationFrame(() => { refit(); connect(); });
+  } catch (e) {
+    if (e.message === '인증 필요') return; // the page is reloading to the login screen
+  }
+  requestAnimationFrame(() => { if (sessionId === id) { refit(); connect(); } });
 }
 
 function connect() {
   if (!sessionId) return;
+  if (ws && ws.readyState <= 1) return; // already open or opening: never a second socket for the same terminal
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const sock = new WebSocket(`${proto}://${location.host}/ws?session=${sessionId}`);
   ws = sock;

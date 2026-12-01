@@ -99,7 +99,7 @@ function render() {
   if (!s.devices.length) list.append(el('p', { className: 'note', textContent: '아직 로그인한 기기가 없습니다.' }));
   for (const d of s.devices) {
     const btn = el('button', { className: 'ghost', textContent: '해제' });
-    btn.onclick = async () => { await window.pad.revokeDevice(d.id); toast(`${d.name} 접속을 해제했습니다`); };
+    btn.onclick = async () => { try { await window.pad.revokeDevice(d.id); toast(`${d.name} 접속을 해제했습니다`); } catch (e) { toast(`해제하지 못했습니다: ${failMsg(e)}`); } };
     list.append(el('div', { className: 'device' },
       el('div', { className: 'info' },
         el('div', {}, d.name, ...(d.mfa ? [el('span', { className: 'tag', textContent: '인터넷' })] : [])),
@@ -132,8 +132,9 @@ $('#copy-token').onclick = async () => { if (!state) return; await window.pad.co
 $('#show-secret').onclick = () => { secretShown = !secretShown; render(); };
 $('#internet-on').onchange = (e) => window.pad.setInternet(e.target.checked);
 $('#install-cf').onclick = () => window.pad.installCloudflared();
-$('#reset-totp').onclick = async () => { if (await window.pad.resetTotp()) toast('인증 앱에 새 QR을 등록하세요'); };
-$('#rotate').onclick = async () => { if (await window.pad.rotateToken()) toast('토큰을 재발급했습니다. 앱에서 QR을 다시 찍으세요'); };
+const failMsg = (e) => String(e && e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+$('#reset-totp').onclick = async () => { try { if (await window.pad.resetTotp()) toast('인증 앱에 새 QR을 등록하세요'); } catch (e) { toast(`다시 설정하지 못했습니다: ${failMsg(e)}`); } };
+$('#rotate').onclick = async () => { try { if (await window.pad.rotateToken()) toast('토큰을 재발급했습니다. 앱에서 QR을 다시 찍으세요'); } catch (e) { toast(`재발급하지 못했습니다: ${failMsg(e)}`); } };
 $('#auto-start').onchange = (e) => window.pad.setAutoStart(e.target.checked);
 $('#prevent-sleep').onchange = (e) => window.pad.setPreventSleep(e.target.checked);
 $('#reset-tunnel').onclick = async () => {

@@ -69,7 +69,19 @@ export class Auth extends EventEmitter {
   #file(name) { return path.join(this.dir, name); }
 
   #load(name, fallback) {
-    try { return JSON.parse(fs.readFileSync(this.#file(name), 'utf8')); } catch { return fallback; }
+    const file = this.#file(name);
+    try {
+      const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+      // The wrong kind of JSON (null, an object instead of the device list ...) counts as damaged too.
+      if (Array.isArray(fallback) ? !Array.isArray(value) : (value !== null && typeof value !== 'object')) throw new Error('unexpected content');
+      return value;
+    } catch (e) {
+      if (e.code !== 'ENOENT') { // damaged, not just missing: keep a copy and say so, instead of silently starting over
+        try { fs.copyFileSync(file, `${file}.bad`); } catch {}
+        queueMicrotask(() => this.emit('damaged', { file: name }));
+      }
+      return fallback;
+    }
   }
 
   /** Write to a temp file and rename, so a crash never leaves a half-written file. */
@@ -248,7 +260,7 @@ export class Auth extends EventEmitter {
     const now = Date.now();
     for (const [key, max, shown] of this.#keys(ip, peer)) {
       let f = this.failures.get(key);
-      if (!f || now - f.first > FAILURE_WINDOW) f = { count: 0, first: now, blockedUntil: 0 };
+      if (!f || now - f.first > FAILURE_WINDOW) f = { count: 0, first: now, blockedUntil: f && f.blockedUntil > now ? f.blockedUntil : 0 }; // a running block outlasts the counting window
       f.count++;
       this.failures.set(key, f);
       if (f.count >= max && f.blockedUntil <= now) {

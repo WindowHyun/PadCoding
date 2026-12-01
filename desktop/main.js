@@ -202,7 +202,7 @@ function updateTray() {
     { label: `인터넷 접속: ${net}`, enabled: false },
     { type: 'separator' },
     { label: '열기 (접속 QR · 기기 관리)', click: showWindow },
-    { label: '인터넷 접속 켜기', type: 'checkbox', checked: settings.internet && !tokenLost, click: (i) => setInternet(i.checked) },
+    { label: '인터넷 접속 켜기', type: 'checkbox', checked: settings.internet && !tokenLost && pad.tunnel.state !== 'missing', click: (i) => setInternet(i.checked) },
     { label: '작업 중에는 PC 절전 막기', type: 'checkbox', checked: settings.preventSleep, click: (i) => setPreventSleep(i.checked) },
     {
       label: 'Windows 시작 시 자동 실행', type: 'checkbox', checked: autoStartEnabled(), enabled: app.isPackaged,
