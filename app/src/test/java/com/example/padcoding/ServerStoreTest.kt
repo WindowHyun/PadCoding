@@ -17,6 +17,6 @@ class ServerStoreTest {
 
     @Test fun publicAddresses() = check(
         false, "8.8.8.8", "172.32.0.1", "100.128.0.1", "100.63.0.1", "300.1.1.1", "010.0.0.1", "134744072", "0x08080808",
-        "pad.example.com", "2001:db8::1", "fd::1", "::ffff:8.8.8.8", "::ffff:999.1.1.1", "evil.com.local.attacker.com", "",
+        "pad.example.com", "2001:db8::1", "fd::1", "::ffff:8.8.8.8", "::ffff:999.1.1.1", "::ffff:010.0.0.1", "evil.com.local.attacker.com", "",
     )
 }

@@ -72,7 +72,7 @@ object ServerStore {
         var h = host
         DOTTED_TAIL.find(h)?.let { m ->
             val o = m.groupValues.drop(1).map { it.toInt() }
-            if (o.any { it > 255 }) return null
+            if (o.any { it > 255 } || m.groupValues.drop(1).any { it.length > 1 && it.startsWith('0') }) return null // same rule as plain IPv4
             h = h.substring(0, m.range.first) + Integer.toHexString((o[0] shl 8) or o[1]) + ":" + Integer.toHexString((o[2] shl 8) or o[3])
         }
         val halves = h.split("::")

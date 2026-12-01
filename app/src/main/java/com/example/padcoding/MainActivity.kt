@@ -75,6 +75,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onScanned(text: String) {
+        if (isFinishing || isDestroyed) return // the result of a scan that outlived this screen
         val parsed = ServerStore.parseAddress(text)
         val token = parsed?.second
         if (parsed == null || token == null) {
@@ -106,10 +107,13 @@ class MainActivity : AppCompatActivity() {
                         servers[now] = servers[now].copy(token = token)
                         persist()
                         Toast.makeText(this, getString(R.string.scan_token_updated, servers[now].name), Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(this, R.string.scan_replace_failed, Toast.LENGTH_LONG).show()
+                        showEditor(null, presetName = defaultName(https), presetUrl = text)
                     }
                 }
                 .setNegativeButton(R.string.scan_add_new) { _, _ ->
-                    showEditor(null, presetName = name0(https), presetUrl = text)
+                    showEditor(null, presetName = defaultName(https), presetUrl = text)
                 }
                 .show()
             return
@@ -145,7 +149,7 @@ class MainActivity : AppCompatActivity() {
                     val now = servers.indexOfFirst { it.id == target.id && it.unreadableToken != null }
                     if (now < 0 || servers.any { it.id != target.id && it.baseUrl == base }) {
                         Toast.makeText(this, R.string.scan_replace_failed, Toast.LENGTH_LONG).show()
-                        showEditor(null, presetName = getString(R.string.default_name_internet), presetUrl = text)
+                        showEditor(null, presetName = defaultName(true), presetUrl = text)
                     } else {
                         servers[now] = servers[now].copy(baseUrl = base, token = token, unreadableToken = null)
                         persist()
@@ -153,16 +157,16 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 .setNegativeButton(R.string.scan_add_new) { _, _ ->
-                    showEditor(null, presetName = getString(R.string.default_name_internet), presetUrl = text)
+                    showEditor(null, presetName = defaultName(true), presetUrl = text)
                 }
                 .show()
             return
         }
-        val name = getString(if (https) R.string.default_name_internet else R.string.default_name_lan)
+        val name = defaultName(https)
         showEditor(null, presetName = name, presetUrl = text)
     }
 
-    private fun name0(https: Boolean) = getString(if (https) R.string.default_name_internet else R.string.default_name_lan)
+    private fun defaultName(https: Boolean) = getString(if (https) R.string.default_name_internet else R.string.default_name_lan)
 
     private fun open(s: Server) {
         if (s.unreadableToken != null) {
