@@ -20,6 +20,30 @@ async function api(path, opts = {}) {
   return data;
 }
 
+// localStorage can throw (blocked site data, private windows): the page must work without it.
+const store = {
+  get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+  set(key, value) { try { localStorage.setItem(key, value); } catch {} },
+};
+
+// confirm() does not work inside the Android WebView (it answers "no" at once), so asking happens in the page.
+function askConfirm(message, okLabel = '확인') {
+  return new Promise((resolve) => {
+    const back = el('div', { className: 'ask-back' });
+    const box = el('div', { className: 'ask', role: 'dialog' }, el('p', { textContent: message }));
+    const done = (v) => { back.remove(); resolve(v); };
+    const no = el('button', { className: 'ghost', textContent: '취소' });
+    const yes = el('button', { className: 'primary', textContent: okLabel });
+    no.onclick = () => done(false);
+    yes.onclick = () => done(true);
+    back.onclick = (e) => { if (e.target === back) done(false); };
+    box.append(el('div', { className: 'ask-buttons' }, no, yes));
+    back.append(box);
+    document.body.append(back);
+    yes.focus();
+  });
+}
+
 let toastTimer;
 function toast(msg) {
   const t = $('#toast');
@@ -72,7 +96,7 @@ function route() {
   } else if (h === '#new') {
     closeSocket();
     show('picker');
-    loadDir(localStorage.getItem('lastDir') || '');
+    loadDir(store.get('lastDir') || '');
   } else {
     closeSocket();
     show('home');
@@ -100,7 +124,7 @@ async function refreshSessions() {
       const kill = el('button', { className: 'ghost kill', textContent: '종료' });
       kill.onclick = async (ev) => {
         ev.stopPropagation();
-        if (!confirm(`'${s.name}' 세션을 종료할까요? 실행 중인 작업이 중단됩니다.`)) return;
+        if (!(await askConfirm(`'${s.name}' 세션을 종료할까요? 실행 중인 작업이 중단됩니다.`, '종료'))) return;
         try { await api(`/api/sessions/${s.id}`, { method: 'DELETE' }); } catch (e) { toast(`종료하지 못했습니다: ${e.message}`); }
         refreshSessions();
       };
@@ -139,7 +163,7 @@ async function refreshDevices() {
     if (d.mfa) tags.push(el('span', { className: 'tag warn', textContent: '인터넷' }));
     const kill = el('button', { className: 'ghost kill', textContent: d.current ? '로그아웃' : '해제' });
     kill.onclick = async () => {
-      if (!confirm(d.current ? '이 기기에서 로그아웃할까요?' : `'${d.name}' 기기의 접속을 해제할까요?`)) return;
+      if (!(await askConfirm(d.current ? '이 기기에서 로그아웃할까요?' : `'${d.name}' 기기의 접속을 해제할까요?`, d.current ? '로그아웃' : '해제'))) return;
       try { await api(`/api/devices/${d.id}`, { method: 'DELETE' }); } catch (e) { return toast(`해제하지 못했습니다: ${e.message}`); }
       if (d.current) location.reload(); else refreshDevices();
     };
@@ -155,7 +179,7 @@ async function refreshDevices() {
 }
 
 $('#btn-logout').onclick = async () => {
-  if (!confirm('이 기기에서 로그아웃할까요? 다시 접속하려면 토큰이 필요합니다.')) return;
+  if (!(await askConfirm('이 기기에서 로그아웃할까요? 다시 접속하려면 토큰이 필요합니다.', '로그아웃'))) return;
   try { await api('/api/logout', { method: 'POST' }); } catch (e) { return toast(`로그아웃하지 못했습니다: ${e.message}`); }
   location.reload();
 };
@@ -163,6 +187,7 @@ $('#btn-logout').onclick = async () => {
 // ---------- live events: notifications and session changes ----------
 function startEvents() {
   const es = new EventSource('/api/events');
+  let reopened = false;
   es.addEventListener('sessions', () => { if (!views.home.hidden) refreshSessions(); });
   es.addEventListener('notify', (ev) => {
     const n = JSON.parse(ev.data);
@@ -174,6 +199,12 @@ function startEvents() {
   es.onerror = () => {
     // The browser retries by itself; if the login expired, reload to show the login page.
     fetch('/api/info', { credentials: 'same-origin' }).then((r) => { if (r.status === 401) location.reload(); }).catch(() => {});
+    // After an error answer (a 502 while the tunnel reconnects) the browser gives up for good: open a new stream.
+    if (es.readyState === EventSource.CLOSED && !reopened) {
+      reopened = true;
+      es.close();
+      setTimeout(startEvents, 5000);
+    }
   };
 }
 startEvents();
@@ -184,11 +215,11 @@ setInterval(() => { fetch('/api/info', { credentials: 'same-origin' }).then((r) 
 let currentDir = null;
 
 function recentDirs() {
-  try { return JSON.parse(localStorage.getItem('recentDirs') || '[]'); } catch { return []; }
+  try { return JSON.parse(store.get('recentDirs') || '[]'); } catch { return []; }
 }
 function pushRecent(dir) {
   const list = [dir, ...recentDirs().filter((d) => d !== dir)].slice(0, 8);
-  localStorage.setItem('recentDirs', JSON.stringify(list));
+  store.set('recentDirs', JSON.stringify(list));
 }
 
 async function loadDir(p) {
@@ -202,7 +233,7 @@ async function loadDir(p) {
     return;
   }
   currentDir = data.path;
-  localStorage.setItem('lastDir', data.path);
+  store.set('lastDir', data.path);
   $('#path-input').value = data.path;
   $('#launch-path').textContent = data.path;
 
@@ -280,7 +311,7 @@ const term = new Terminal({
   // OSC 8 hyperlinks, e.g. Claude Code's login link whose visible text is shortened.
   linkHandler: { activate: (_event, uri) => openLink(uri), allowNonHttpProtocols: false },
   fontFamily: '"JetBrains Mono", "D2Coding", "Cascadia Mono", Menlo, Consolas, "Noto Sans Mono CJK KR", monospace',
-  fontSize: Number(localStorage.getItem('fontSize')) || 15,
+  fontSize: Number(store.get('fontSize')) || 15,
   cursorBlink: true,
   scrollback: 5000,
   allowProposedApi: true,
@@ -357,6 +388,8 @@ async function openSession(id) {
   sessionId = id;
   sessionEnded = false;
   retry = 0;
+  term.reset(); // never leave the previous terminal's text on screen while this one connects
+  $('#term-title').textContent = '연결 중…';
   try {
     const list = await api('/api/sessions');
     if (sessionId !== id) return; // the user went somewhere else while this was loading
@@ -400,9 +433,11 @@ function connect() {
     if (ev.code === 4000 || sessionEnded) { setStatus('bad'); return; }
     setStatus('warn');
     const delay = Math.min(10000, 500 * 2 ** retry++);
+    const mine = sessionId;
     retryTimer = setTimeout(async () => {
       try {
         const list = await api('/api/sessions');
+        if (sessionId !== mine) return; // the user left this terminal while we were asking
         if (!list.some((s) => s.id === sessionId)) {
           toast('세션이 더 이상 없습니다');
           location.replace('#');
@@ -512,7 +547,7 @@ $('#compose-text').addEventListener('keydown', (e) => {
 function setFont(delta) {
   const size = Math.max(9, Math.min(28, term.options.fontSize + delta));
   term.options.fontSize = size;
-  localStorage.setItem('fontSize', size);
+  store.set('fontSize', size);
   refit();
 }
 $('#font-up').onclick = () => setFont(1);

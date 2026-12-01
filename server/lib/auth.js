@@ -133,9 +133,11 @@ export class Auth extends EventEmitter {
     if (this.fixedToken) throw new Error('PADCODING_TOKEN으로 지정한 토큰은 여기서 바꿀 수 없습니다.');
     this.token = this.#newToken();
     this.devices = [];
-    this.#save('devices.json', this.devices);
-    this.emit('revoked-all');
-    this.emit('change');
+    try { this.#save('devices.json', this.devices); } finally {
+      // Whatever happens to the disk, the connections of the old devices end now.
+      this.emit('revoked-all');
+      this.emit('change');
+    }
     return this.token;
   }
 
@@ -152,11 +154,13 @@ export class Auth extends EventEmitter {
   resetTotp() {
     this.totp = null;
     this.devices = this.devices.filter((d) => !d.mfa);
-    this.#save('devices.json', this.devices);
-    const t = this.ensureTotp();
-    this.emit('revoked-mfa');
-    this.emit('change');
-    return t;
+    try {
+      this.#save('devices.json', this.devices);
+      return this.ensureTotp();
+    } finally {
+      this.emit('revoked-mfa');
+      this.emit('change');
+    }
   }
 
   /** A right code that was already used: refused by checkOtp, but not a wrong guess (it must not count towards the lockout). */
@@ -227,9 +231,10 @@ export class Auth extends EventEmitter {
     const before = this.devices.length;
     this.devices = this.devices.filter((d) => d.id !== id);
     if (this.devices.length === before) return false;
-    this.#save('devices.json', this.devices);
-    this.emit('revoked', { id });
-    this.emit('change');
+    try { this.#save('devices.json', this.devices); } finally {
+      this.emit('revoked', { id });
+      this.emit('change');
+    }
     return true;
   }
 

@@ -111,3 +111,9 @@ button.accent { color: var(--accent); }
 
 #devices { grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); }
 #devices .title { flex-wrap: wrap; }
+
+/* in-page confirmation (confirm() does not work in the Android WebView) */
+.ask-back { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: grid; place-items: center; z-index: 50; padding: 16px; }
+.ask { background: var(--panel, #1e1e24); color: var(--text, #ecebe8); border-radius: 12px; padding: 18px; max-width: 420px; width: 100%; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+.ask p { margin: 0 0 16px; line-height: 1.5; }
+.ask-buttons { display: flex; gap: 10px; justify-content: flex-end; }

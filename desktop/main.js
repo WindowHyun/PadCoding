@@ -60,8 +60,18 @@ function fail(e) {
 const defaults = { port: 7681, internet: false, preventSleep: true, namedTokenEnc: '', publicUrl: '' };
 let settings = { ...defaults };
 
+let settingsDamaged = false;
 function loadSettings() {
-  try { settings = { ...defaults, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) }; } catch {}
+  try {
+    const loaded = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+    settings = { ...defaults, ...loaded };
+    if (!Number.isInteger(settings.port) || settings.port < 1 || settings.port > 65535) settings.port = defaults.port;
+  } catch (e) {
+    if (e.code === 'ENOENT') return;
+    // Damaged, not just missing: keep a copy (it holds the encrypted tunnel token) and say so.
+    try { fs.copyFileSync(SETTINGS_FILE, `${SETTINGS_FILE}.bad`); } catch {}
+    settingsDamaged = true;
+  }
 }
 
 function saveSettings() {
@@ -153,6 +163,7 @@ async function main() {
   });
 
   registerIpc();
+  if (settingsDamaged) toast('설정 파일이 손상되어 기본값으로 시작합니다', '원본은 desktop.json.bad로 남겨 두었습니다. 고정 주소 설정은 다시 입력해야 할 수 있습니다.');
   if (settings.internet) {
     if (tokenLost) toast('인터넷 접속을 켜지 못했습니다', '저장된 고정 주소 토큰을 읽을 수 없습니다. 인터넷 접속 탭에서 토큰을 다시 입력하세요.');
     else pad.tunnel.start();

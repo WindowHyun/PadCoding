@@ -81,11 +81,12 @@ async function killLeftover(pidFile, { onlyOrphan = false } = {}) {
 }
 
 export class Tunnel extends EventEmitter {
-  constructor({ port, namedToken = '', publicUrl = '', cloudflared, pidFile = '' } = {}) {
+  constructor({ port, target = '127.0.0.1', namedToken = '', publicUrl = '', cloudflared, pidFile = '' } = {}) {
     super();
     this.pidFile = pidFile;
     this.cleaned = false;
     this.port = port;
+    this.target = target; // the address cloudflared forwards to: loopback unless the server listens on one specific address
     this.namedToken = namedToken;
     this.fixedUrl = publicUrl.replace(/\/+$/, '');
     this.explicitBin = cloudflared || '';
@@ -155,7 +156,7 @@ export class Tunnel extends EventEmitter {
   #spawn() {
     const args = this.isNamed
       ? ['tunnel', '--no-autoupdate', 'run']
-      : ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${this.port}`];
+      : ['tunnel', '--no-autoupdate', '--url', `http://${this.target}:${this.port}`];
     // The tunnel token goes through the environment so it doesn't show in the process list.
     const env = { ...process.env, TUNNEL_TOKEN: this.namedToken };
     delete env.PADCODING_TOKEN;

@@ -188,7 +188,7 @@ export function createPadServer({
 } = {}) {
   const events = new EventEmitter();
   const auth = new Auth(configDir, { envToken });
-  const tunnel = new Tunnel({ port, pidFile: path.join(configDir, `tunnel-${port}.pid`), ...tunnelOpts });
+  const tunnel = new Tunnel({ port, target: ['0.0.0.0', '::', '127.0.0.1', '::1', 'localhost', ''].includes(host) ? '127.0.0.1' : host, pidFile: path.join(configDir, `tunnel-${port}.pid`), ...tunnelOpts });
   const external = (req) => isExternal(req, tunnel);
   const ipOf = (req) => clientIp(req, tunnel);
   const peerOf = (req) => req.socket.remoteAddress;
@@ -582,7 +582,11 @@ export function createPadServer({
     if (url.pathname === '/api/sessions' && req.method === 'POST') {
       if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'JSON으로 보내야 합니다' });
       try {
-        const s = createSession(JSON.parse((await readBody(req, 1e5, res)) || '{}'));
+        let body;
+        try { body = await readBody(req, 1e5, res); } catch { return send(res, 413, { error: '요청이 너무 큽니다' }); }
+        const spec = JSON.parse(body || '{}');
+        if (!spec || typeof spec !== 'object' || Array.isArray(spec)) throw new Error('올바른 요청이 아닙니다');
+        const s = createSession(spec);
         audit('session', `${device?.name || 'script'} ${s.kind} ${s.cwd}`);
         return send(res, 200, sessionInfo(s));
       } catch (e) { return send(res, 400, { error: e.message }); }
@@ -667,7 +671,7 @@ export function createPadServer({
       if (!msg || typeof msg !== 'object' || s.exited) return;
       if (msg.t === 'i' && typeof msg.d === 'string') {
         s.busySince = null; // typing is not "work"
-        s.pty.write(msg.d);
+        try { s.pty.write(msg.d); } catch {} // the shell may have just ended
       } else if (msg.t === 'r') {
         try { s.pty.resize(Math.max(10, Math.min(500, msg.c | 0)), Math.max(5, Math.min(200, msg.r | 0))); } catch {}
       }
