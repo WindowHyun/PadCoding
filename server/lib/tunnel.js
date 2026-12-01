@@ -241,6 +241,7 @@ export class Tunnel extends EventEmitter {
       this.proc = null;
       this.url = '';
       this.announced = false;
+      if (this.pidFile) try { fs.unlinkSync(this.pidFile); } catch {} // it ended: nothing left to clean up after it
       if (!this.wanted) return this.#setState('stopped');
       this.#setState('error');
       this.emit('log', `터널이 종료되었습니다 (코드 ${code}). 10초 뒤 다시 연결합니다.`);

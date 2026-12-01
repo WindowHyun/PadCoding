@@ -101,7 +101,7 @@ async function refreshSessions() {
       kill.onclick = async (ev) => {
         ev.stopPropagation();
         if (!confirm(`'${s.name}' 세션을 종료할까요? 실행 중인 작업이 중단됩니다.`)) return;
-        await api(`/api/sessions/${s.id}`, { method: 'DELETE' });
+        try { await api(`/api/sessions/${s.id}`, { method: 'DELETE' }); } catch (e) { toast(`종료하지 못했습니다: ${e.message}`); }
         refreshSessions();
       };
       const dot = el('span', { className: `dot ${s.exited ? 'bad' : 'ok'}` });
@@ -140,7 +140,7 @@ async function refreshDevices() {
     const kill = el('button', { className: 'ghost kill', textContent: d.current ? '로그아웃' : '해제' });
     kill.onclick = async () => {
       if (!confirm(d.current ? '이 기기에서 로그아웃할까요?' : `'${d.name}' 기기의 접속을 해제할까요?`)) return;
-      await api(`/api/devices/${d.id}`, { method: 'DELETE' });
+      try { await api(`/api/devices/${d.id}`, { method: 'DELETE' }); } catch (e) { return toast(`해제하지 못했습니다: ${e.message}`); }
       if (d.current) location.reload(); else refreshDevices();
     };
     box.append(el(
@@ -156,7 +156,7 @@ async function refreshDevices() {
 
 $('#btn-logout').onclick = async () => {
   if (!confirm('이 기기에서 로그아웃할까요? 다시 접속하려면 토큰이 필요합니다.')) return;
-  await api('/api/logout', { method: 'POST' });
+  try { await api('/api/logout', { method: 'POST' }); } catch (e) { return toast(`로그아웃하지 못했습니다: ${e.message}`); }
   location.reload();
 };
 
@@ -250,7 +250,8 @@ $('#picker-back').onclick = () => (location.hash = '');
 
 for (const b of document.querySelectorAll('.launch-buttons button')) {
   b.onclick = async () => {
-    if (!currentDir) return;
+    if (!currentDir || b.disabled) return;
+    for (const x of document.querySelectorAll('.launch-buttons button')) x.disabled = true; // one tap, one session
     try {
       const s = await api('/api/sessions', {
         method: 'POST',
@@ -260,6 +261,8 @@ for (const b of document.querySelectorAll('.launch-buttons button')) {
       location.replace(`#s=${s.id}`);
     } catch (e) {
       toast(`시작 실패: ${e.message}`);
+    } finally {
+      for (const x of document.querySelectorAll('.launch-buttons button')) x.disabled = false;
     }
   };
 }

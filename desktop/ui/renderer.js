@@ -58,7 +58,7 @@ function render() {
   $('#status').replaceChildren(
     el('span', {}, el('span', { className: 'dot ok' }), '서버 실행 중'),
     el('span', {}, `세션 ${s.sessions}개`),
-    el('span', {}, el('span', { className: `dot ${online ? 'ok' : s.internet.enabled ? 'warn' : ''}` }), `인터넷 ${online ? '켜짐' : s.internet.enabled ? '연결 중' : '꺼짐'}`),
+    el('span', {}, el('span', { className: `dot ${online ? 'ok' : s.internet.enabled ? 'warn' : ''}` }), `인터넷 ${online ? '켜짐' : s.internet.enabled && s.internet.state !== 'missing' ? '연결 중' : s.internet.state === 'missing' ? 'cloudflared 없음' : '꺼짐'}`),
     ...(s.settings.sleepBlocked ? [el('span', {}, '절전 막는 중')] : []),
   );
 
@@ -74,7 +74,7 @@ function render() {
   $('#show-token').textContent = tokenShown ? '숨기기' : '보기';
 
   // Internet
-  $('#internet-on').checked = s.internet.enabled && !s.internet.tokenLost; // nothing runs while the token cannot be read
+  $('#internet-on').checked = s.internet.enabled && !s.internet.tokenLost && s.internet.state !== 'missing'; // nothing runs while the token cannot be read
   let msg = NET_STATE[s.internet.state] || '';
   if (s.internet.state === 'running' && !s.internet.url) msg = 'Cloudflare 터널이 연결되었습니다. 지정한 고정 주소로 접속하세요.';
   if (s.internet.state === 'running' && s.internet.url && !s.internet.named) msg += ' 임시 주소라서 PadCoding을 다시 켜면 바뀝니다. 바뀌면 앱에서 QR을 다시 찍으면 주소만 갱신됩니다.';

@@ -72,8 +72,10 @@ export class Auth extends EventEmitter {
     const file = this.#file(name);
     try {
       const value = JSON.parse(fs.readFileSync(file, 'utf8'));
-      // The wrong kind of JSON (null, an object instead of the device list ...) counts as damaged too.
-      if (Array.isArray(fallback) ? !Array.isArray(value) : (value !== null && typeof value !== 'object')) throw new Error('unexpected content');
+      const ok = Array.isArray(fallback)
+        ? Array.isArray(value) && value.every((d) => d && typeof d.id === 'string' && typeof d.hash === 'string' && typeof d.lastSeen === 'number')
+        : value === null || (typeof value === 'object' && typeof value.secret === 'string' && typeof value.lastCounter === 'number');
+      if (!ok) throw new Error('unexpected content'); // the wrong kind of JSON counts as damaged too
       return value;
     } catch (e) {
       if (e.code !== 'ENOENT') { // damaged, not just missing: keep a copy and say so, instead of silently starting over

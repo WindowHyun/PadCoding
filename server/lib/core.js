@@ -220,9 +220,13 @@ export function createPadServer({
   auth.on('revoked', ({ id }) => { renewed.delete(id); audit('revoked', id); dropConnections((c) => c.deviceId === id); });
   auth.on('revoked-all', () => { renewed.clear(); audit('token-rotated'); dropConnections(() => true); });
   auth.on('revoked-mfa', () => { audit('2fa-reset'); dropConnections((c) => c.mfa); });
-  tunnel.on('state', (s) => events.emit('tunnel', { state: s, url: tunnel.url }));
+  tunnel.on('state', (s) => {
+    if (s !== 'running') try { fs.unlinkSync(path.join(configDir, 'public-url')); } catch {} // it would point at a dead address
+    events.emit('tunnel', { state: s, url: tunnel.url });
+  });
   tunnel.on('url', (u) => {
     if (u) try { fs.writeFileSync(path.join(configDir, 'public-url'), u + '\n'); } catch {}
+    else try { fs.unlinkSync(path.join(configDir, 'public-url')); } catch {}
     events.emit('tunnel', { state: tunnel.state, url: u });
   });
   tunnel.on('log', (line) => events.emit('log', `[터널] ${line}`));
@@ -239,7 +243,7 @@ export function createPadServer({
     if (kind === 'shell') return [sh, ['-l']];
     const cmd = kind === 'claude-continue' ? 'claude --continue' : 'claude';
     // When Claude Code exits, drop to a shell instead of closing the session.
-    return [sh, ['-lc', `${cmd}; exec ${sh} -l`]];
+    return [sh, ['-lc', `${cmd}; exec "$0" -l`, sh]]; // the shell is passed as $0, so a path with spaces stays one word
   }
 
   function broadcastEvent(type, data) {
@@ -742,7 +746,7 @@ export function createPadServer({
     port,
     get token() { return auth.token; },
     lanUrls,
-    loginUrl: (base) => `${base}/?token=${auth.token}`,
+    loginUrl: (base) => `${base}/?token=${encodeURIComponent(auth.token)}`,
     totp() {
       const t = auth.ensureTotp();
       return { secret: t.secret, used: t.used, uri: otpauthUri(t.secret, os.hostname()) };

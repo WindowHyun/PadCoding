@@ -114,6 +114,8 @@ async function main() {
       allowHeaderToken: process.env.PADCODING_ALLOW_HEADER_TOKEN === '1',
       tunnel: { namedToken: readNamedToken(), publicUrl: settings.publicUrl },
     });
+    // Said once, right at the start, so it is not lost: a damaged state file was set aside.
+    pad.events.on('log', (line) => { if (String(line).includes('손상')) toast('PadCoding', String(line)); });
     await pad.start();
   } catch (e) {
     const busy = e.code === 'EADDRINUSE';
