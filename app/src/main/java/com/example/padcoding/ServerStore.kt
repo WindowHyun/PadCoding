@@ -68,7 +68,7 @@ object ServerStore {
     /** The 8 groups of an IPv6 literal (with `::` and an optional dotted IPv4 tail), or null if it is not one. Pure parsing. */
     private fun parseIpv6(host: String): List<Int>? {
         if (host.count { it == ':' } < 2) return null
-        var h = host.substringBefore('%') // a zone id (fe80::1%wlan0) is not part of the address
+        var h = host
         DOTTED_TAIL.find(h)?.let { m ->
             if (m.range.first == 0 || h[m.range.first - 1] != ':') return null // the IPv4 tail must follow a ':'
             val parts = m.groupValues.drop(1)
@@ -99,7 +99,7 @@ object ServerStore {
     /** True for addresses where plain http is acceptable: this device, the home network, Tailscale. */
     fun isPrivateHost(rawHost: String): Boolean {
         val host = rawHost.trim().removePrefix("[").removeSuffix("]").lowercase()
-        if (host.isEmpty()) return false
+        if (host.isEmpty() || host.contains('%')) return false // (a zone id such as fe80::1%wlan0 does not work in a URL anyway)
         if (host == "localhost") return true
         // IPv4 written as an IPv6 address (::ffff:192.168.0.5 or ::ffff:c0a8:5): judge the IPv4 part
         mappedIpv4(host)?.let { return isPrivateHost(it) }

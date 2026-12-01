@@ -131,7 +131,7 @@ class MainActivity : AppCompatActivity() {
         }
         // Internet address changed (temporary tunnels get a new URL on every start): update it.
         val idx = servers.indexOfFirst { it.token == token && it.baseUrl.startsWith("https://") == https && https }
-        if (idx >= 0) { // (a saved server with this address was handled above, so the address is not taken)
+        if (idx >= 0 && servers.none { it.id != servers[idx].id && it.baseUrl == base }) {
             servers[idx] = servers[idx].copy(baseUrl = base)
             persist()
             Toast.makeText(this, getString(R.string.scan_updated, servers[idx].name), Toast.LENGTH_LONG).show()
@@ -146,7 +146,7 @@ class MainActivity : AppCompatActivity() {
             AlertDialog.Builder(this)
                 .setTitle(servers[i].name)
                 .setMessage(getString(R.string.scan_replace_message, base))
-                .setCancelable(false) // only the buttons end it (back and outside taps do not). Rotation, dark mode and display size keep it (see the manifest); other system changes (font size, language) recreate the screen and drop it, and the QR has to be scanned again
+                .setCancelable(false) // only the buttons end it (back and outside taps do not). Rotation keeps it; like any dialog it is gone if the system recreates the screen for another reason, and the QR is then scanned again
                 .setPositiveButton(R.string.scan_replace) { _, _ ->
                     // The list can have changed while the dialog was open: find the entry again.
                     val now = servers.indexOfFirst { it.id == target.id && it.unreadableToken != null }
