@@ -131,7 +131,7 @@ class MainActivity : AppCompatActivity() {
         }
         // Internet address changed (temporary tunnels get a new URL on every start): update it.
         val idx = servers.indexOfFirst { it.token == token && it.baseUrl.startsWith("https://") == https && https }
-        if (idx >= 0 && servers.none { it.id != servers[idx].id && it.baseUrl == base }) { // (the duplicate check is defensive: earlier branches already return for a saved address)
+        if (idx >= 0) { // (a saved server with this address was handled above, so the address is free)
             servers[idx] = servers[idx].copy(baseUrl = base)
             persist()
             Toast.makeText(this, getString(R.string.scan_updated, servers[idx].name), Toast.LENGTH_LONG).show()
