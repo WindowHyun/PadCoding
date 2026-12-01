@@ -53,6 +53,8 @@ async function isOrphan(pid) {
  * server port, and only the process that holds that port gets here (after listen succeeded), so a leftover
  * in it can only be ours. It is only stopped if that PID still is a cloudflared.
  */
+// Note: without onlyOrphan nothing is awaited before the pid file is removed and the process stopped, so this runs
+// to completion before start() can spawn a new tunnel. Keep it that way (or await it in cleanLeftover).
 async function killLeftover(pidFile, { onlyOrphan = false } = {}) {
   let pid;
   try { pid = Number(fs.readFileSync(pidFile, 'utf8').trim().split(/\s+/)[0]); } catch { return; }

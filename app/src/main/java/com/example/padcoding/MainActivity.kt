@@ -113,13 +113,21 @@ class MainActivity : AppCompatActivity() {
         val lost = servers.indices.filter { servers[it].unreadableToken != null && servers[it].baseUrl.startsWith("https://") }
         if (https && lost.size == 1) {
             val i = lost[0]
+            val target = servers[i]
             AlertDialog.Builder(this)
                 .setTitle(servers[i].name)
                 .setMessage(getString(R.string.scan_replace_message, base))
+                .setCancelable(false) // a scan is never dropped silently: it replaces or it is added
                 .setPositiveButton(R.string.scan_replace) { _, _ ->
-                    servers[i] = servers[i].copy(baseUrl = base, token = token, unreadableToken = null)
-                    persist()
-                    Toast.makeText(this, getString(R.string.scan_replaced, servers[i].name), Toast.LENGTH_LONG).show()
+                    // The list can have changed while the dialog was open: find the entry again.
+                    val now = servers.indexOfFirst { it.id == target.id && it.unreadableToken != null }
+                    if (now < 0 || servers.any { it.id != target.id && it.baseUrl == base }) {
+                        showEditor(null, presetName = getString(R.string.default_name_internet), presetUrl = text)
+                    } else {
+                        servers[now] = servers[now].copy(baseUrl = base, token = token, unreadableToken = null)
+                        persist()
+                        Toast.makeText(this, getString(R.string.scan_replaced, servers[now].name), Toast.LENGTH_LONG).show()
+                    }
                 }
                 .setNegativeButton(R.string.scan_add_new) { _, _ ->
                     showEditor(null, presetName = getString(R.string.default_name_internet), presetUrl = text)

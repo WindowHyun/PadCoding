@@ -62,8 +62,8 @@ object ServerStore {
         ".local", ".lan", ".home.arpa", ".internal", ".localdomain", ".fritz.box", ".ts.net",
     )
 
-    private val MAPPED_DOTTED = Regex("^(?:0:0:0:0:0:|::)ffff:(\\d{1,3}(?:\\.\\d{1,3}){3})$")
-    private val MAPPED_HEX = Regex("^(?:0:0:0:0:0:|::)ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$")
+    private val MAPPED_DOTTED = Regex("^(?:(?:0{1,4}:){1,5}|0{0,4}::|::)ffff:(\\d{1,3}(?:\\.\\d{1,3}){3})$")
+    private val MAPPED_HEX = Regex("^(?:(?:0{1,4}:){1,5}|0{0,4}::|::)ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$")
 
     /** The IPv4 address inside an IPv4-mapped IPv6 literal, or null. */
     private fun mappedIpv4(host: String): String? {
