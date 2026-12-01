@@ -75,7 +75,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onScanned(text: String) {
-        if (isFinishing || isDestroyed) return // the result of a scan that outlived this screen
+        if (isFinishing || isDestroyed) return // the result of a scan that outlived this screen (its list is stale)
         val parsed = ServerStore.parseAddress(text)
         val token = parsed?.second
         if (parsed == null || token == null) {
@@ -143,7 +143,7 @@ class MainActivity : AppCompatActivity() {
             AlertDialog.Builder(this)
                 .setTitle(servers[i].name)
                 .setMessage(getString(R.string.scan_replace_message, base))
-                .setCancelable(false) // answered by the buttons only (a recreate by an unlisted configuration change, such as dark mode, would drop it)
+                .setCancelable(false) // only the buttons end it (back and outside taps do not); the configuration changes that would recreate this screen are declared in the manifest
                 .setPositiveButton(R.string.scan_replace) { _, _ ->
                     // The list can have changed while the dialog was open: find the entry again.
                     val now = servers.indexOfFirst { it.id == target.id && it.unreadableToken != null }
