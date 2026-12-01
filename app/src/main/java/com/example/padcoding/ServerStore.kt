@@ -67,6 +67,8 @@ object ServerStore {
         val host = rawHost.trim().removePrefix("[").removeSuffix("]").lowercase()
         if (host.isEmpty()) return false
         if (host == "localhost" || host == "::1") return true
+        // IPv4 written as an IPv6 address (::ffff:192.168.0.5): judge the IPv4 part
+        if (host.startsWith("::ffff:") && host.substringAfter("::ffff:").contains('.')) return isPrivateHost(host.substringAfter("::ffff:"))
         if (host.contains(':')) {
             // IPv6: link-local (fe80::/10) and unique local (fc00::/7, which includes Tailscale's fd7a:...)
             val first = host.substringBefore(':').toIntOrNull(16) ?: return false

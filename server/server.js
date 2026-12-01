@@ -39,7 +39,7 @@ const qr = (text) => QRCode.toString(text, { type: 'terminal', small: true });
 
 pad.events.on('log', (line) => console.warn(line));
 pad.events.on('blocked', ({ ip, what }) =>
-  console.warn(`[보안] ${ip} 에서 잘못된 ${what === 'otp' ? '인증 코드' : '토큰'}가 반복되어 15분간 차단합니다.`));
+  console.warn(`[보안] ${ip} 에서 잘못된 ${what === 'otp' || what === 'replay' ? '인증 코드' : '토큰'}가 반복되어 15분간 차단합니다.`));
 pad.events.on('device', ({ type, name, ip, mfa }) => console.log(type === 'header-token'
   ? `[접속] 토큰 헤더로 접속: ${ip} (기기 목록에 남지 않습니다. 모르는 접속이면 토큰을 재발급하세요)`
   : `[접속] 새 기기 로그인: ${name} (${ip}${mfa ? ', 인터넷 + 2단계 인증' : ''})`));

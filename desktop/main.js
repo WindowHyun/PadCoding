@@ -140,7 +140,7 @@ async function main() {
     pushState();
   });
   pad.events.on('blocked', ({ ip, what }) => {
-    toast('의심스러운 접속을 차단했습니다', `${ip} 에서 잘못된 ${what === 'otp' ? '인증 코드' : '토큰'}가 반복되어 15분간 차단했습니다.`);
+    toast('의심스러운 접속을 차단했습니다', `${ip} 에서 잘못된 ${what === 'otp' || what === 'replay' ? '인증 코드' : '토큰'}가 반복되어 15분간 차단했습니다.`);
   });
   // Tunnel problems (wrong token, rate limit ...) are shown in the Internet tab.
   pad.events.on('log', (line) => {
