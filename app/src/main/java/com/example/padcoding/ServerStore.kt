@@ -68,8 +68,9 @@ object ServerStore {
     /** The 8 groups of an IPv6 literal (with `::` and an optional dotted IPv4 tail), or null if it is not one. Pure parsing. */
     private fun parseIpv6(host: String): List<Int>? {
         if (host.count { it == ':' } < 2) return null
-        var h = host
+        var h = host.substringBefore('%') // a zone id (fe80::1%wlan0) is not part of the address
         DOTTED_TAIL.find(h)?.let { m ->
+            if (m.range.first == 0 || h[m.range.first - 1] != ':') return null // the IPv4 tail must follow a ':'
             val parts = m.groupValues.drop(1)
             if (parts.any { it.length > 1 && it.startsWith('0') }) return null // same rule as plain IPv4
             val o = parts.map { it.toInt() }
@@ -99,13 +100,14 @@ object ServerStore {
     fun isPrivateHost(rawHost: String): Boolean {
         val host = rawHost.trim().removePrefix("[").removeSuffix("]").lowercase()
         if (host.isEmpty()) return false
-        if (host == "localhost" || host == "::1") return true
+        if (host == "localhost") return true
         // IPv4 written as an IPv6 address (::ffff:192.168.0.5 or ::ffff:c0a8:5): judge the IPv4 part
         mappedIpv4(host)?.let { return isPrivateHost(it) }
         if (host.contains(':')) {
             // IPv6: link-local (fe80::/10) and unique local (fc00::/7, which includes Tailscale's fd7a:...)
-            val first = (parseIpv6(host) ?: return false)[0]
-            return (first and 0xffc0) == 0xfe80 || (first and 0xfe00) == 0xfc00
+            val g = parseIpv6(host) ?: return false
+            if (g.take(7).all { it == 0 } && g[7] == 1) return true // ::1 in any spelling
+            return (g[0] and 0xffc0) == 0xfe80 || (g[0] and 0xfe00) == 0xfc00
         }
         val parts = host.split('.')
         if (parts.size == 4 && parts.all { it.isNotEmpty() && it.all(Char::isDigit) }) {
