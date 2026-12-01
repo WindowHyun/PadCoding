@@ -95,6 +95,7 @@ object ServerStore {
         // IPv4 written as an IPv6 address (::ffff:192.168.0.5 or ::ffff:c0a8:5): judge the IPv4 part
         mappedIpv4(host)?.let { return isPrivateHost(it) }
         if (host.contains(':')) {
+            if (!IPV6_SHAPE.matches(host)) return false // not an IPv6 address at all
             // IPv6: link-local (fe80::/10) and unique local (fc00::/7, which includes Tailscale's fd7a:...)
             val first = host.substringBefore(':').toIntOrNull(16) ?: return false
             return (first and 0xffc0) == 0xfe80 || (first and 0xfe00) == 0xfc00

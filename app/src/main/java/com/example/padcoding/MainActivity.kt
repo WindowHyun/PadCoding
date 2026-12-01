@@ -75,7 +75,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onScanned(text: String) {
-        if (isFinishing || isDestroyed) return // the result of a scan that outlived this screen (its list is stale)
+        if (isFinishing || isDestroyed) { // the result of a scan that outlived this screen: its list is stale, so say so
+            Toast.makeText(applicationContext, R.string.scan_again, Toast.LENGTH_LONG).show()
+            return
+        }
         val parsed = ServerStore.parseAddress(text)
         val token = parsed?.second
         if (parsed == null || token == null) {
@@ -128,7 +131,7 @@ class MainActivity : AppCompatActivity() {
         }
         // Internet address changed (temporary tunnels get a new URL on every start): update it.
         val idx = servers.indexOfFirst { it.token == token && it.baseUrl.startsWith("https://") == https && https }
-        if (idx >= 0) {
+        if (idx >= 0 && servers.none { it.id != servers[idx].id && it.baseUrl == base }) {
             servers[idx] = servers[idx].copy(baseUrl = base)
             persist()
             Toast.makeText(this, getString(R.string.scan_updated, servers[idx].name), Toast.LENGTH_LONG).show()
@@ -143,7 +146,7 @@ class MainActivity : AppCompatActivity() {
             AlertDialog.Builder(this)
                 .setTitle(servers[i].name)
                 .setMessage(getString(R.string.scan_replace_message, base))
-                .setCancelable(false) // only the buttons end it (back and outside taps do not); the configuration changes that would recreate this screen are declared in the manifest
+                .setCancelable(false) // only the buttons end it (back and outside taps do not). Rotation keeps it; other system changes (font size, language) recreate the screen and drop it, and the QR has to be scanned again
                 .setPositiveButton(R.string.scan_replace) { _, _ ->
                     // The list can have changed while the dialog was open: find the entry again.
                     val now = servers.indexOfFirst { it.id == target.id && it.unreadableToken != null }
