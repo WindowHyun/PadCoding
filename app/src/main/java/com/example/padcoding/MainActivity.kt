@@ -92,12 +92,26 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.scan_exists, Toast.LENGTH_SHORT).show()
             return
         }
-        // Same address, different token (the token was rotated): put the new token into that entry.
+        // Same address, different token (the token was rotated, or another PC took over the address): ask first.
         val sameUrl = servers.indexOfFirst { it.baseUrl == base && it.unreadableToken == null }
         if (sameUrl >= 0) {
-            servers[sameUrl] = servers[sameUrl].copy(token = token)
-            persist()
-            Toast.makeText(this, getString(R.string.scan_token_updated, servers[sameUrl].name), Toast.LENGTH_LONG).show()
+            val target = servers[sameUrl]
+            AlertDialog.Builder(this)
+                .setTitle(target.name)
+                .setMessage(R.string.scan_token_message)
+                .setCancelable(false)
+                .setPositiveButton(R.string.scan_replace) { _, _ ->
+                    val now = servers.indexOfFirst { it.id == target.id }
+                    if (now >= 0) {
+                        servers[now] = servers[now].copy(token = token)
+                        persist()
+                        Toast.makeText(this, getString(R.string.scan_token_updated, servers[now].name), Toast.LENGTH_LONG).show()
+                    }
+                }
+                .setNegativeButton(R.string.scan_add_new) { _, _ ->
+                    showEditor(null, presetName = name0(https), presetUrl = text)
+                }
+                .show()
             return
         }
         // A saved server whose token could not be read: scanning its QR again puts the token back.
@@ -110,7 +124,7 @@ class MainActivity : AppCompatActivity() {
         }
         // Internet address changed (temporary tunnels get a new URL on every start): update it.
         val idx = servers.indexOfFirst { it.token == token && it.baseUrl.startsWith("https://") == https && https }
-        if (idx >= 0 && servers.none { it.id != servers[idx].id && it.baseUrl == base }) {
+        if (idx >= 0) {
             servers[idx] = servers[idx].copy(baseUrl = base)
             persist()
             Toast.makeText(this, getString(R.string.scan_updated, servers[idx].name), Toast.LENGTH_LONG).show()
@@ -125,7 +139,7 @@ class MainActivity : AppCompatActivity() {
             AlertDialog.Builder(this)
                 .setTitle(servers[i].name)
                 .setMessage(getString(R.string.scan_replace_message, base))
-                .setCancelable(false) // a scan is never dropped silently: it replaces or it is added
+                .setCancelable(false) // answered by the buttons only (a recreate by an unlisted configuration change, such as dark mode, would drop it)
                 .setPositiveButton(R.string.scan_replace) { _, _ ->
                     // The list can have changed while the dialog was open: find the entry again.
                     val now = servers.indexOfFirst { it.id == target.id && it.unreadableToken != null }
@@ -147,6 +161,8 @@ class MainActivity : AppCompatActivity() {
         val name = getString(if (https) R.string.default_name_internet else R.string.default_name_lan)
         showEditor(null, presetName = name, presetUrl = text)
     }
+
+    private fun name0(https: Boolean) = getString(if (https) R.string.default_name_internet else R.string.default_name_lan)
 
     private fun open(s: Server) {
         if (s.unreadableToken != null) {

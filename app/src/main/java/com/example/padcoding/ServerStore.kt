@@ -62,13 +62,29 @@ object ServerStore {
         ".local", ".lan", ".home.arpa", ".internal", ".localdomain", ".fritz.box", ".ts.net",
     )
 
-    private val IPV6_LITERAL = Regex("^[0-9a-f:.]+$")
+    // hex groups with ':' (at least two ':'), optionally ending in a dotted IPv4: the only shape of an IPv6 literal
+    private val IPV6_SHAPE = Regex("^(?:[0-9a-f]{0,4}:){2,7}(?:[0-9a-f]{1,4}|\\d{1,3}(?:\\.\\d{1,3}){3})$")
+    private val DOTTED_TAIL = Regex("(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
 
-    /** The IPv4 address inside an IPv4-mapped IPv6 literal (any spelling), or null. Only literals are parsed: no DNS lookup. */
+    /** The IPv4 address inside an IPv4-mapped IPv6 literal (::ffff:a.b.c.d in any spelling), or null. Pure parsing: no lookups. */
     private fun mappedIpv4(host: String): String? {
-        if (!host.contains(':') || !IPV6_LITERAL.matches(host)) return null
-        val addr = runCatching { java.net.InetAddress.getByName(host) }.getOrNull()
-        return (addr as? java.net.Inet4Address)?.hostAddress
+        if (!IPV6_SHAPE.matches(host)) return null
+        var h = host
+        DOTTED_TAIL.find(h)?.let { m ->
+            val o = m.groupValues.drop(1).map { it.toInt() }
+            if (o.any { it > 255 }) return null
+            h = h.substring(0, m.range.first) + Integer.toHexString((o[0] shl 8) or o[1]) + ":" + Integer.toHexString((o[2] shl 8) or o[3])
+        }
+        val halves = h.split("::")
+        if (halves.size > 2) return null
+        val head = if (halves[0].isEmpty()) emptyList() else halves[0].split(':')
+        val tail = if (halves.size == 1 || halves[1].isEmpty()) emptyList() else halves[1].split(':')
+        val fill = 8 - head.size - tail.size
+        if (if (halves.size == 1) fill != 0 else fill < 1) return null
+        val groups = (head + List(fill) { "0" } + tail).map { it.toIntOrNull(16) ?: return null }
+        if (groups.size != 8 || groups.any { it > 0xffff }) return null
+        if (groups.take(5).any { it != 0 } || groups[5] != 0xffff) return null
+        return "${groups[6] shr 8}.${groups[6] and 255}.${groups[7] shr 8}.${groups[7] and 255}"
     }
 
     /** True for addresses where plain http is acceptable: this device, the home network, Tailscale. */
