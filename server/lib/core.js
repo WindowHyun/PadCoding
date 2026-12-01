@@ -97,8 +97,8 @@ function clientIp(req, tunnel) {
   return net.isIP(ip) ? ip : req.socket.remoteAddress || '';
 }
 
-function isHttps(req) {
-  if (/https/.test(String(req.headers['cf-visitor'] || ''))) return true;
+function isHttps(req, tunnel) {
+  if (/https/.test(String(req.headers['cf-visitor'] || '')) && (isLoopback(req.socket.remoteAddress) || tunnel?.active)) return true;
   return isLoopback(req.socket.remoteAddress) && req.headers['x-forwarded-proto'] === 'https';
 }
 
@@ -179,6 +179,9 @@ export function createPadServer({
   const tunnel = new Tunnel({ port, pidFile: path.join(configDir, `tunnel-${port}.pid`), ...tunnelOpts });
   const external = (req) => isExternal(req, tunnel);
   const ipOf = (req) => clientIp(req, tunnel);
+  // Everything a running tunnel carries is one connection to us, whichever address cloudflared connects from:
+  // that shared connection is never blocked as a whole (one visitor must not lock out the others).
+  const peerOf = (req) => (external(req) && tunnel.active ? '127.0.0.1' : req.socket.remoteAddress);
   let lastCrossLog = 0; // the refusal is logged at most once a minute
   const renewed = new Map(); // device id -> when its cookie was last renewed
   const sessions = new Map();
@@ -418,7 +421,7 @@ export function createPadServer({
       }
       return true;
     }
-    if (!auth.tokenOk(t)) auth.noteFailure(ip, 'token', req.socket.remoteAddress); // a right token that is refused only for being external is not a guess
+    if (!auth.tokenOk(t)) auth.noteFailure(ip, 'token', peerOf(req)); // a right token that is refused only for being external is not a guess
     return false;
   }
 
@@ -436,7 +439,7 @@ export function createPadServer({
   }
 
   function sessionCookie(req, value, maxAgeDays) {
-    const secure = isHttps(req) ? '; Secure' : '';
+    const secure = isHttps(req, tunnel) ? '; Secure' : '';
     return `pc_sid=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeDays * 86400}${secure}`;
   }
 
@@ -456,7 +459,7 @@ export function createPadServer({
     const ip = ipOf(req);
     const outside = external(req);
     if (!auth.tokenOk(token)) {
-      auth.noteFailure(ip, 'token', req.socket.remoteAddress);
+      auth.noteFailure(ip, 'token', peerOf(req));
       return send(res, 401, loginPage({ error: '토큰이 올바르지 않습니다.', needOtp: outside }), 'text/html; charset=utf-8');
     }
     // Only someone who knows the token gets this far, so the message can say why the code is not even tried.
@@ -467,11 +470,11 @@ export function createPadServer({
       if (!otp) return send(res, 200, loginPage({ needOtp: true, token }), 'text/html; charset=utf-8');
       const ok = auth.checkOtp(otp);
       if (!ok && auth.isReplayedOtp(otp)) {
-        auth.noteFailure(ip, 'replay', req.socket.remoteAddress); // not a wrong guess for the overall limit, but not free either
+        auth.noteFailure(ip, 'replay', peerOf(req)); // not a wrong guess for the overall limit, but not free either
         return send(res, 401, loginPage({ error: '방금 쓴 코드입니다. 인증 앱에 다음 코드가 나올 때까지 기다린 뒤 입력하세요.', needOtp: true, token }), 'text/html; charset=utf-8');
       }
       if (!ok) {
-        auth.noteFailure(ip, 'otp', req.socket.remoteAddress);
+        auth.noteFailure(ip, 'otp', peerOf(req));
         return send(res, 401, loginPage({ error: '인증 코드가 올바르지 않습니다.', needOtp: true, token }), 'text/html; charset=utf-8');
       }
     }
@@ -495,7 +498,7 @@ export function createPadServer({
     const device = currentDevice(req);
     const fresh = device && renewal(req, device);
     if (fresh) res.setHeader('Set-Cookie', fresh);
-    if (!device && auth.isBlocked(ip, req.socket.remoteAddress)) {
+    if (!device && auth.isBlocked(ip, peerOf(req))) {
       return send(res, 429, '잘못된 토큰이나 인증 코드가 너무 많이 입력되어 잠시 차단되었습니다. 15분 뒤에 다시 시도하세요.', 'text/plain; charset=utf-8');
     }
 
@@ -677,7 +680,7 @@ export function createPadServer({
         return socket.destroy();
       }
       const device = currentDevice(req);
-      if (!device && auth.isBlocked(ipOf(req), req.socket.remoteAddress)) {
+      if (!device && auth.isBlocked(ipOf(req), peerOf(req))) {
         socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
         return socket.destroy();
       }

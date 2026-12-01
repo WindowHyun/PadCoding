@@ -100,6 +100,25 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, getString(R.string.scan_token_restored, servers[broken].name), Toast.LENGTH_LONG).show()
             return
         }
+        // The address changed too (a temporary tunnel gets a new URL on every start): with exactly one unreadable
+        // internet server, offer to put this QR's address and token into it instead of adding a duplicate.
+        val lost = servers.indices.filter { servers[it].unreadableToken != null && servers[it].baseUrl.startsWith("https://") }
+        if (https && lost.size == 1) {
+            val i = lost[0]
+            AlertDialog.Builder(this)
+                .setTitle(servers[i].name)
+                .setMessage(R.string.scan_replace_message)
+                .setPositiveButton(R.string.scan_replace) { _, _ ->
+                    servers[i] = servers[i].copy(baseUrl = base, token = token, unreadableToken = null)
+                    persist()
+                    Toast.makeText(this, getString(R.string.scan_token_restored, servers[i].name), Toast.LENGTH_LONG).show()
+                }
+                .setNegativeButton(R.string.scan_add_new) { _, _ ->
+                    showEditor(null, presetName = getString(R.string.default_name_internet), presetUrl = text)
+                }
+                .show()
+            return
+        }
         // Internet address changed (temporary tunnels get a new URL on every start): update it.
         val idx = servers.indexOfFirst { it.token == token && it.baseUrl.startsWith("https://") == https && https }
         if (idx >= 0) {

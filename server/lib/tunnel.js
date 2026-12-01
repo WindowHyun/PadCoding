@@ -6,7 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 
 const IS_WIN = process.platform === 'win32';
@@ -32,20 +32,19 @@ const alive = (pid) => {
  * older versions, which was shared by every PadCoding on the PC: a live tunnel of another PadCoding is not ours to stop.
  * Anything unclear counts as "not an orphan".
  */
-function isOrphan(pid) {
+async function isOrphan(pid) {
+  const run = (cmd, args, opts = {}) => new Promise((resolve, reject) =>
+    execFile(cmd, args, { encoding: 'utf8', windowsHide: true, ...opts }, (e, out) => (e ? reject(e) : resolve(String(out).trim()))));
   try {
     if (IS_WIN) {
-      const ps = execFileSync('powershell.exe', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').ParentProcessId`], { encoding: 'utf8', windowsHide: true, timeout: 8000 });
-      const ppid = Number(ps.trim());
+      const ppid = Number(await run('powershell.exe', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').ParentProcessId`], { timeout: 8000 }));
       if (!Number.isInteger(ppid) || ppid <= 0) return false;
-      const out = execFileSync('tasklist', ['/FI', `PID eq ${ppid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
-      return !/^"(node|electron|padcoding)\.exe"/i.test(out.trim());
+      return !/^"(node|electron|padcoding)\.exe"/i.test(await run('tasklist', ['/FI', `PID eq ${ppid}`, '/FO', 'CSV', '/NH']));
     }
-    const ppid = Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).trim());
+    const ppid = Number(await run('ps', ['-o', 'ppid=', '-p', String(pid)]));
     if (ppid <= 1) return true;
     // Re-parented to something that is not PadCoding (a subreaper in a container or proot): also an orphan.
-    const parent = execFileSync('ps', ['-o', 'comm=', '-p', String(ppid)], { encoding: 'utf8' }).trim();
-    return !/(^|\/)(node|electron|padcoding)/i.test(parent);
+    return !/(^|\/)(node|electron|padcoding)/i.test(await run('ps', ['-o', 'comm=', '-p', String(ppid)]));
   } catch { return false; }
 }
 
@@ -54,11 +53,11 @@ function isOrphan(pid) {
  * server port, and only the process that holds that port gets here (after listen succeeded), so a leftover
  * in it can only be ours. It is only stopped if that PID still is a cloudflared.
  */
-function killLeftover(pidFile, { onlyOrphan = false } = {}) {
+async function killLeftover(pidFile, { onlyOrphan = false } = {}) {
   let pid;
   try { pid = Number(fs.readFileSync(pidFile, 'utf8').trim().split(/\s+/)[0]); } catch { return; }
   if (!Number.isInteger(pid) || pid <= 0) { try { fs.unlinkSync(pidFile); } catch {} return; }
-  if (onlyOrphan && alive(pid) && !isOrphan(pid)) return; // someone still owns it: leave the file for them
+  if (onlyOrphan && alive(pid) && !(await isOrphan(pid))) return; // someone still owns it: leave the file for them
   try { fs.unlinkSync(pidFile); } catch {}
   try {
     if (IS_WIN) {
@@ -127,11 +126,11 @@ export class Tunnel extends EventEmitter {
   cleanLeftover() {
     if (!this.pidFile || this.cleaned) return;
     this.cleaned = true;
-    killLeftover(this.pidFile);
+    killLeftover(this.pidFile).catch(() => {});
     // Older versions kept one shared tunnel.pid: only a cloudflared that lost its PadCoding is stopped from it.
     // Looking that up can take a moment on Windows, so it waits until the server is up.
     const legacy = path.join(path.dirname(this.pidFile), 'tunnel.pid');
-    if (fs.existsSync(legacy)) setTimeout(() => killLeftover(legacy, { onlyOrphan: true }), 3000).unref();
+    if (fs.existsSync(legacy)) setTimeout(() => killLeftover(legacy, { onlyOrphan: true }).catch(() => {}), 3000).unref();
   }
 
   stop() {
