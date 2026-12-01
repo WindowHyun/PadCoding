@@ -144,7 +144,7 @@ bash server/setup-termux.sh && ~/padcoding-start.sh
   - **접속 기록**: 로그인, 차단, 기기 해제, 세션 시작은 `~/.padcoding/audit.log`에 남습니다(토큰·코드는 제외).
   - `X-PadCoding-Token` 헤더로 접속하는 스크립트용 경로는 기본으로 꺼져 있습니다. 쓰려면 `PADCODING_ALLOW_HEADER_TOKEN=1`을 설정하세요(집 네트워크에서만 되고, 처음 보는 주소가 쓰면 PC에 알립니다. 이 경로의 `POST /api/sessions`는 `Content-Type: application/json`이 필요합니다).
 - **태블릿 앱**: 저장된 토큰은 Android 키스토어로 암호화되고, 앱 데이터는 클라우드 백업이나 기기 이전에 포함되지 않습니다. `http://` 주소는 집 네트워크, Tailscale, 이 태블릿에서만 받습니다(인터넷 주소는 `https://`가 필요합니다). 알림 본문은 잠금 화면에 보이지 않습니다.
-- 집 네트워크(`http://`) 접속은 암호화되지 않습니다. 밖에서는 Cloudflare 터널(`https://`)이나 Tailscale을 쓰고, 공유기 포트포워딩으로 7681을 직접 열지 마세요. 공용 Wi-Fi에서는 쓰지 마세요. 서버는 기본으로 모든 네트워크 인터페이스에서 접속을 받습니다. 터널만 쓴다면 `PADCODING_HOST=127.0.0.1`(명령줄 실행)로 이 PC 안으로 제한할 수 있습니다.
+- 집 네트워크(`http://`) 접속은 암호화되지 않습니다. 밖에서는 Cloudflare 터널(`https://`)이나 Tailscale을 쓰고, 공유기 포트포워딩으로 7681을 직접 열지 마세요. 공용 Wi-Fi에서는 쓰지 마세요. 서버는 기본으로 모든 IPv4 네트워크 인터페이스에서 접속을 받습니다. 터널만 쓴다면 `PADCODING_HOST=127.0.0.1`(명령줄 실행)로 이 PC 안으로 제한할 수 있습니다.
 - Cloudflare 터널은 Cloudflare에서 https를 풀었다가 다시 보내므로, 원리상 Cloudflare는 내용을 볼 수 있습니다. 이게 걱정되면 Tailscale을 쓰세요.
 - **고정 주소**를 쓰면 로그인 페이지가 인터넷에서 발견될 수 있습니다. Cloudflare Access(이메일·소셜 로그인)를 앞에 두면 한 겹이 더해집니다. 터널 토큰이 새면 Cloudflare 대시보드에서 다시 발급하세요. 저장된 토큰을 읽지 못하면 임시 주소로 바꾸지 않고 인터넷 접속을 켜지 않습니다.
 - **알아 둘 한계**

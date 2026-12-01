@@ -20,6 +20,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const IS_WIN = process.platform === 'win32';
 const MAX_BUFFER = 512 * 1024; // replay buffer per session (characters)
 const MAX_SESSIONS = 20;
+const MAX_ENDED = 20;
 const EXITED_KEEP = 60 * 60 * 1000; // an ended session stays listed this long
 const EXITED_LIMIT = 24 * 60 * 60 * 1000; // ...and is dropped after this even if a screen still shows it
 const MAX_INPUT = 256 * 1024;       // largest WebSocket message (typing and pasting only)
@@ -249,6 +250,12 @@ export function createPadServer({
   function createSession({ cwd, kind = 'claude', cols = 100, rows = 30 }) {
     if (!['claude', 'claude-continue', 'shell'].includes(kind)) throw new Error('알 수 없는 실행 종류');
     if ([...sessions.values()].filter((x) => !x.exited).length >= MAX_SESSIONS) throw new Error(`세션은 동시에 ${MAX_SESSIONS}개까지 만들 수 있습니다`);
+    // Ended sessions are only kept for looking back: the oldest ones go first once there are too many.
+    const ended = [...sessions.values()].filter((x) => x.exited).sort((a, b) => (a.exitedAt || 0) - (b.exitedAt || 0));
+    for (const old of ended.slice(0, Math.max(0, ended.length - MAX_ENDED + 1))) {
+      for (const ws of old.clients) try { ws.close(4000, 'session closed'); } catch {}
+      sessions.delete(old.id);
+    }
     cwd = path.resolve(cwd || os.homedir());
     if (!fs.statSync(cwd).isDirectory()) throw new Error('폴더가 아닙니다');
 

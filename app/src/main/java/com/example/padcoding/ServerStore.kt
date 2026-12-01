@@ -36,6 +36,8 @@ object ServerStore {
                 enc != null -> TokenCipher.decrypt(enc)
                 else -> o.optString("token").also { if (it.isNotEmpty()) legacy = true }
             }
+            // A server saved without a token has tokenEnc = "" (TokenCipher.encrypt("") is ""), so only a non-empty
+            // stored value that decrypts to nothing counts as unreadable.
             val lost = if (enc != null && enc.isNotEmpty() && token.isEmpty()) enc else null
             Server(o.getString("id"), o.getString("name"), o.getString("baseUrl"), token, lost)
         }
@@ -57,7 +59,7 @@ object ServerStore {
 
     /** Name endings used on home routers and company networks (and Tailscale's .ts.net), never on the public internet. */
     private val PRIVATE_SUFFIXES = listOf(
-        ".local", ".lan", ".home", ".home.arpa", ".internal", ".intranet", ".localdomain", ".fritz.box", ".ts.net",
+        ".local", ".lan", ".home.arpa", ".internal", ".localdomain", ".fritz.box", ".ts.net",
     )
 
     /** True for addresses where plain http is acceptable: this device, the home network, Tailscale. */
