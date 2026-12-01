@@ -250,14 +250,14 @@ export function createPadServer({
   function createSession({ cwd, kind = 'claude', cols = 100, rows = 30 }) {
     if (!['claude', 'claude-continue', 'shell'].includes(kind)) throw new Error('알 수 없는 실행 종류');
     if ([...sessions.values()].filter((x) => !x.exited).length >= MAX_SESSIONS) throw new Error(`세션은 동시에 ${MAX_SESSIONS}개까지 만들 수 있습니다`);
+    cwd = path.resolve(cwd || os.homedir());
+    if (!fs.statSync(cwd).isDirectory()) throw new Error('폴더가 아닙니다');
     // Ended sessions are only kept for looking back: the oldest ones go first once there are too many.
     const ended = [...sessions.values()].filter((x) => x.exited).sort((a, b) => (a.exitedAt || 0) - (b.exitedAt || 0));
     for (const old of ended.slice(0, Math.max(0, ended.length - MAX_ENDED + 1))) {
       for (const ws of old.clients) try { ws.close(4000, 'session closed'); } catch {}
       sessions.delete(old.id);
     }
-    cwd = path.resolve(cwd || os.homedir());
-    if (!fs.statSync(cwd).isDirectory()) throw new Error('폴더가 아닙니다');
 
     const [file, args] = commandFor(kind);
     const env = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' };

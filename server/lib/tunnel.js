@@ -5,6 +5,7 @@
 // Events: 'state' (stopped|starting|running|error|missing), 'url' (public base URL), 'log' (line)
 
 import fs from 'node:fs';
+import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 
@@ -23,16 +24,36 @@ export function findCloudflared(explicit) {
 }
 
 /**
+ * A process whose parent is gone (or was replaced by something that is not PadCoding). Used for the pid file of
+ * older versions, which was shared by every PadCoding on the PC: a live tunnel of another PadCoding is not ours to stop.
+ * Anything unclear counts as "not an orphan".
+ */
+function isOrphan(pid) {
+  try {
+    if (IS_WIN) {
+      const ps = execFileSync('powershell.exe', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').ParentProcessId`], { encoding: 'utf8', windowsHide: true, timeout: 15000 });
+      const ppid = Number(ps.trim());
+      if (!Number.isInteger(ppid) || ppid <= 0) return false;
+      const out = execFileSync('tasklist', ['/FI', `PID eq ${ppid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
+      return !/^"(node|electron|padcoding)\.exe"/i.test(out.trim());
+    }
+    const ppid = Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).trim());
+    return ppid === 1 || ppid === 0;
+  } catch { return false; }
+}
+
+/**
  * If PadCoding was killed hard last time, its cloudflared may still be running. The pid file belongs to one
  * server port, and only the process that holds that port gets here (after listen succeeded), so a leftover
  * in it can only be ours. It is only stopped if that PID still is a cloudflared.
  */
-function killLeftover(pidFile) {
+function killLeftover(pidFile, { onlyOrphan = false } = {}) {
   let pid;
   try { pid = Number(fs.readFileSync(pidFile, 'utf8').trim().split(/\s+/)[0]); } catch { return; }
   try { fs.unlinkSync(pidFile); } catch {}
   if (!Number.isInteger(pid) || pid <= 0) return;
   try {
+    if (onlyOrphan && !isOrphan(pid)) return;
     if (IS_WIN) {
       const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
       if (!/^"cloudflared\.exe"/i.test(out.trim())) return;
@@ -100,10 +121,13 @@ export class Tunnel extends EventEmitter {
     if (!this.pidFile || this.cleaned) return;
     this.cleaned = true;
     killLeftover(this.pidFile);
+    // Older versions kept one shared tunnel.pid: only a cloudflared that lost its PadCoding is stopped from it.
+    killLeftover(path.join(path.dirname(this.pidFile), 'tunnel.pid'), { onlyOrphan: true });
   }
 
   stop() {
     this.wanted = false;
+    this.stopped = true;
     clearTimeout(this.retryTimer);
     if (this.proc) try { this.proc.kill(); } catch {}
     if (this.pidFile) try { fs.unlinkSync(this.pidFile); } catch {}
@@ -125,6 +149,7 @@ export class Tunnel extends EventEmitter {
     this.#setState('starting');
     this.url = '';
     this.announced = false;
+    this.stopped = false;
     const proc = spawn(this.bin, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     this.proc = proc;
     if (this.pidFile && proc.pid) try { fs.writeFileSync(this.pidFile, String(proc.pid)); } catch {}
@@ -140,10 +165,11 @@ export class Tunnel extends EventEmitter {
         const last = carry;
         carry = '';
         if (this.proc === proc) return onLines([last]);
-        if (this.proc === null) logErrors([last]);
+        if (this.proc === null && !this.stopped) logErrors([last]);
       };
       const onChunk = (buf) => {
         if (this.proc !== null && this.proc !== proc) return; // output of a tunnel that was already replaced
+        if (this.proc === null && this.stopped) return; // switched off on purpose: its last words are not news
         clearTimeout(timer);
         const lines = (carry + buf.toString()).split('\n');
         carry = lines.pop().slice(-4096);

@@ -150,7 +150,7 @@ bash server/setup-termux.sh && ~/padcoding-start.sh
 - **알아 둘 한계**
   - 같은 Windows 계정으로 도는 프로그램(PadCoding 세션 안의 Claude Code 포함)은 `~/.padcoding`의 파일과 cloudflared의 환경 변수를 읽을 수 있습니다. Windows 암호화(DPAPI)는 다른 계정만 막습니다. 신뢰할 수 없는 저장소에서는 세션을 열기 전에 내용을 확인하세요.
   - 브라우저로 접속하면 세션 쿠키가 같은 주소의 다른 포트(예: 개발 서버 `:3000`)에도 전달됩니다(쿠키는 포트를 구분하지 않습니다). 태블릿에서는 앱을 쓰세요.
-  - 이전 버전의 PadCoding을 강제 종료한 적이 있다면 작업 관리자에서 남아 있는 `cloudflared.exe`를 한 번 종료하세요(새 버전은 자기 포트의 잔재만 정리합니다).
+  - 비정상 종료로 남은 `cloudflared.exe`는 다음에 PadCoding을 켤 때 정리됩니다. 정리되지 않고 계속 남아 있으면 작업 관리자에서 종료하세요.
   - cloudflared는 자동 업데이트를 끄고 실행합니다. 가끔 `winget upgrade Cloudflare.cloudflared`로 직접 올리세요. 설치 파일은 코드 서명이 없습니다.
 - 서버 데이터는 `C:\Users\<사용자>\.padcoding\`에 있습니다: `token`(토큰), `devices.json`(기기 세션, 해시만 저장), `totp.json`(2단계 인증 비밀키), `desktop.json`(트레이 앱 설정), `audit.log`(접속 기록).
 
