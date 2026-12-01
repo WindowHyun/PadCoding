@@ -101,7 +101,8 @@ object ServerStore {
         val host = rawHost.trim().removePrefix("[").removeSuffix("]").lowercase()
             .let { h -> // "pc.local." is "pc.local": one trailing dot, and only where the name is private anyway (never "ai." -> "ai")
                 val bare = h.dropLast(1)
-                if (!h.contains(':') && h.endsWith(".") && !h.endsWith("..") && (bare == "localhost" || PRIVATE_SUFFIXES.any { bare.endsWith(it) })) bare else h
+                val ipv4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$").matches(bare)
+                if (!h.contains(':') && h.endsWith(".") && !h.endsWith("..") && (ipv4 || bare == "localhost" || PRIVATE_SUFFIXES.any { bare.length > it.length && bare.endsWith(it) })) bare else h
             }
         if (host.isEmpty() || host.contains('%')) return false // (a zone id such as fe80::1%wlan0 does not work in a URL anyway)
         if (host == "localhost") return true
@@ -129,7 +130,7 @@ object ServerStore {
         // .ts.net is Tailscale (encrypted anyway). Any other domain name is the internet and needs https.
         // (a name made of digits or 0x... is a number the resolver turns into an address, e.g. 134744072 = 8.8.8.8)
         val bare = !host.contains('.') && !host.all { it.isDigit() } && !host.startsWith("0x")
-        return bare || PRIVATE_SUFFIXES.any { host.endsWith(it) }
+        return bare || PRIVATE_SUFFIXES.any { host.length > it.length && host.endsWith(it) }
     }
 
     /** http:// is only for private addresses; anything on the internet has to be https://. */
