@@ -420,6 +420,9 @@ export function createPadServer({
     const sfs = req.headers['sec-fetch-site'];
     if (sfs && sfs !== 'same-origin' && sfs !== 'none') return true;
     const origin = req.headers.origin;
+    // The login form is a page navigation, and with "Referrer-Policy: no-referrer" browsers send "Origin: null" for
+    // those. It carries the token itself, so a forged one gets an attacker nothing.
+    if (origin === 'null' && req.url.split('?')[0] === '/login') return false;
     // Sec-Fetch-Site cannot be set by a web page, so "same-origin" settles it even if a tunnel rewrote the Host header.
     return origin !== undefined && sfs !== 'same-origin' && !originMatches(req, origin);
   }

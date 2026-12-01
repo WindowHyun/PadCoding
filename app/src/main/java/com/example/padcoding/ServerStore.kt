@@ -103,7 +103,8 @@ object ServerStore {
         val uri = Uri.parse(text)
         val scheme = uri.scheme?.lowercase() ?: return null
         if (scheme != "http" && scheme != "https") return null
-        val host = uri.host?.takeIf { it.isNotEmpty() } ?: return null
+        // Uri.getHost() keeps the brackets of an IPv6 address; they are added back below.
+        val host = uri.host?.removePrefix("[")?.removeSuffix("]")?.takeIf { it.isNotEmpty() } ?: return null
         val port = if (uri.port != -1) uri.port else if (scheme == "http") DEFAULT_PORT else -1
         val hostPart = if (host.contains(':')) "[$host]" else host
         val base = if (port == -1) "$scheme://$hostPart" else "$scheme://$hostPart:$port"
