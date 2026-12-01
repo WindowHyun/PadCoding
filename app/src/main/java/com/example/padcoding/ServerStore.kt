@@ -62,16 +62,13 @@ object ServerStore {
         ".local", ".lan", ".home.arpa", ".internal", ".localdomain", ".fritz.box", ".ts.net",
     )
 
-    private val MAPPED_DOTTED = Regex("^(?:(?:0{1,4}:){1,5}|0{0,4}::|::)ffff:(\\d{1,3}(?:\\.\\d{1,3}){3})$")
-    private val MAPPED_HEX = Regex("^(?:(?:0{1,4}:){1,5}|0{0,4}::|::)ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$")
+    private val IPV6_LITERAL = Regex("^[0-9a-f:.]+$")
 
-    /** The IPv4 address inside an IPv4-mapped IPv6 literal, or null. */
+    /** The IPv4 address inside an IPv4-mapped IPv6 literal (any spelling), or null. Only literals are parsed: no DNS lookup. */
     private fun mappedIpv4(host: String): String? {
-        MAPPED_DOTTED.matchEntire(host)?.let { return it.groupValues[1] }
-        val m = MAPPED_HEX.matchEntire(host) ?: return null
-        val hi = m.groupValues[1].toInt(16)
-        val lo = m.groupValues[2].toInt(16)
-        return "${hi shr 8}.${hi and 255}.${lo shr 8}.${lo and 255}"
+        if (!host.contains(':') || !IPV6_LITERAL.matches(host)) return null
+        val addr = runCatching { java.net.InetAddress.getByName(host) }.getOrNull()
+        return (addr as? java.net.Inet4Address)?.hostAddress
     }
 
     /** True for addresses where plain http is acceptable: this device, the home network, Tailscale. */

@@ -97,9 +97,9 @@ function clientIp(req, tunnel) {
   return net.isIP(ip) ? ip : req.socket.remoteAddress || '';
 }
 
-function isHttps(req) {
-  // A client that fakes this header only gets a cookie its own browser then refuses over http: it hurts nobody else.
-  if (/https/.test(String(req.headers['cf-visitor'] || ''))) return true;
+function isHttps(req, tunnel) {
+  // Believed only from a proxy on this PC, or while our own tunnel is on.
+  if (/https/.test(String(req.headers['cf-visitor'] || '')) && (isLoopback(req.socket.remoteAddress) || tunnel?.active)) return true;
   return isLoopback(req.socket.remoteAddress) && req.headers['x-forwarded-proto'] === 'https';
 }
 
@@ -438,7 +438,7 @@ export function createPadServer({
   }
 
   function sessionCookie(req, value, maxAgeDays) {
-    const secure = isHttps(req) ? '; Secure' : '';
+    const secure = isHttps(req, tunnel) ? '; Secure' : '';
     return `pc_sid=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeDays * 86400}${secure}`;
   }
 

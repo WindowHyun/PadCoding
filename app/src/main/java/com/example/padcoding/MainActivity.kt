@@ -102,7 +102,7 @@ class MainActivity : AppCompatActivity() {
         }
         // Internet address changed (temporary tunnels get a new URL on every start): update it.
         val idx = servers.indexOfFirst { it.token == token && it.baseUrl.startsWith("https://") == https && https }
-        if (idx >= 0) {
+        if (idx >= 0 && servers.none { it.id != servers[idx].id && it.baseUrl == base }) {
             servers[idx] = servers[idx].copy(baseUrl = base)
             persist()
             Toast.makeText(this, getString(R.string.scan_updated, servers[idx].name), Toast.LENGTH_LONG).show()
@@ -122,6 +122,7 @@ class MainActivity : AppCompatActivity() {
                     // The list can have changed while the dialog was open: find the entry again.
                     val now = servers.indexOfFirst { it.id == target.id && it.unreadableToken != null }
                     if (now < 0 || servers.any { it.id != target.id && it.baseUrl == base }) {
+                        Toast.makeText(this, R.string.scan_replace_failed, Toast.LENGTH_LONG).show()
                         showEditor(null, presetName = getString(R.string.default_name_internet), presetUrl = text)
                     } else {
                         servers[now] = servers[now].copy(baseUrl = base, token = token, unreadableToken = null)
