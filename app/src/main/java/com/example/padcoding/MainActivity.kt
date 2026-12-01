@@ -92,6 +92,14 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.scan_exists, Toast.LENGTH_SHORT).show()
             return
         }
+        // Same address, different token (the token was rotated): put the new token into that entry.
+        val sameUrl = servers.indexOfFirst { it.baseUrl == base && it.unreadableToken == null }
+        if (sameUrl >= 0) {
+            servers[sameUrl] = servers[sameUrl].copy(token = token)
+            persist()
+            Toast.makeText(this, getString(R.string.scan_token_updated, servers[sameUrl].name), Toast.LENGTH_LONG).show()
+            return
+        }
         // A saved server whose token could not be read: scanning its QR again puts the token back.
         val broken = servers.indexOfFirst { it.unreadableToken != null && it.baseUrl == base }
         if (broken >= 0) {

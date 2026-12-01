@@ -1,0 +1,22 @@
+package com.example.padcoding
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** Which hosts may be reached over plain http (this device, the home network, Tailscale). */
+class ServerStoreTest {
+    private fun check(expected: Boolean, vararg hosts: String) {
+        for (h in hosts) assertEquals("host $h", expected, ServerStore.isPrivateHost(h))
+    }
+
+    @Test fun privateAddresses() = check(
+        true, "127.0.0.1", "localhost", "10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.0.10", "169.254.1.1",
+        "100.64.0.5", "100.127.1.1", "::1", "[fd7a:115c:a1e0::1]", "fe80::1", "::ffff:192.168.0.5", "::ffff:c0a8:5",
+        "0:0:0:0:0:ffff:192.168.0.5", "mypc", "printer.local", "pc.lan", "pc.tailnet.ts.net",
+    )
+
+    @Test fun publicAddresses() = check(
+        false, "8.8.8.8", "172.32.0.1", "100.128.0.1", "100.63.0.1", "300.1.1.1", "010.0.0.1", "134744072", "0x08080808",
+        "pad.example.com", "2001:db8::1", "fd::1", "::ffff:8.8.8.8", "::ffff:999.1.1.1", "evil.com.local.attacker.com", "",
+    )
+}
