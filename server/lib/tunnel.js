@@ -122,7 +122,9 @@ export class Tunnel extends EventEmitter {
     this.cleaned = true;
     killLeftover(this.pidFile);
     // Older versions kept one shared tunnel.pid: only a cloudflared that lost its PadCoding is stopped from it.
-    killLeftover(path.join(path.dirname(this.pidFile), 'tunnel.pid'), { onlyOrphan: true });
+    // Looking that up can take a moment on Windows, so it waits until the server is up.
+    const legacy = path.join(path.dirname(this.pidFile), 'tunnel.pid');
+    if (fs.existsSync(legacy)) setTimeout(() => killLeftover(legacy, { onlyOrphan: true }), 3000).unref();
   }
 
   stop() {

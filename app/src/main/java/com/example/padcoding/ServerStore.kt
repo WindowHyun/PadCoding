@@ -74,6 +74,8 @@ object ServerStore {
         }
         val parts = host.split('.')
         if (parts.size == 4 && parts.all { it.isNotEmpty() && it.all(Char::isDigit) }) {
+            // Leading zeros are octal or ambiguous in some resolvers: not an address we vouch for.
+            if (parts.any { it.length > 1 && it.startsWith('0') }) return false
             val n = parts.map { it.toIntOrNull() ?: return false }
             if (n.any { it > 255 }) return false
             return n[0] == 127 || n[0] == 10 ||
@@ -84,7 +86,9 @@ object ServerStore {
         }
         // Names: a bare name (PC name, Tailscale short name), .local and .home.arpa are the home network,
         // .ts.net is Tailscale (encrypted anyway). Any other domain name is the internet and needs https.
-        return !host.contains('.') || PRIVATE_SUFFIXES.any { host.endsWith(it) }
+        // (a name made of digits or 0x... is a number the resolver turns into an address, e.g. 134744072 = 8.8.8.8)
+        val bare = !host.contains('.') && !host.all { it.isDigit() } && !host.startsWith("0x")
+        return bare || PRIVATE_SUFFIXES.any { host.endsWith(it) }
     }
 
     /** http:// is only for private addresses; anything on the internet has to be https://. */

@@ -252,13 +252,6 @@ export function createPadServer({
     if ([...sessions.values()].filter((x) => !x.exited).length >= MAX_SESSIONS) throw new Error(`세션은 동시에 ${MAX_SESSIONS}개까지 만들 수 있습니다`);
     cwd = path.resolve(cwd || os.homedir());
     if (!fs.statSync(cwd).isDirectory()) throw new Error('폴더가 아닙니다');
-    // Ended sessions are only kept for looking back: the oldest ones go first once there are too many.
-    const ended = [...sessions.values()].filter((x) => x.exited).sort((a, b) => (a.exitedAt || 0) - (b.exitedAt || 0));
-    for (const old of ended.slice(0, Math.max(0, ended.length - MAX_ENDED + 1))) {
-      for (const ws of old.clients) try { ws.close(4000, 'session closed'); } catch {}
-      sessions.delete(old.id);
-    }
-
     const [file, args] = commandFor(kind);
     const env = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
     if (!IS_WIN && !env.LANG) env.LANG = 'C.UTF-8';
@@ -324,6 +317,13 @@ export function createPadServer({
       broadcastEvent('sessions', {});
     });
 
+    // Ended sessions are only kept for looking back: the oldest ones go first once there are too many.
+    const ended = [...sessions.values()].filter((x) => x.exited).sort((a, b) => (a.exitedAt || 0) - (b.exitedAt || 0));
+    for (const old of ended.slice(0, Math.max(0, ended.length - MAX_ENDED + 1))) {
+      for (const ws of old.clients) try { ws.close(4000, 'session closed'); } catch {}
+      sessions.delete(old.id);
+    }
+    if (ended.length > MAX_ENDED - 1) broadcastEvent('sessions', {});
     sessions.set(s.id, s);
     broadcastEvent('sessions', {});
     return s;
@@ -614,7 +614,7 @@ export function createPadServer({
     ws.on('message', (raw) => {
       let msg;
       try { msg = JSON.parse(raw.toString()); } catch { return; }
-      if (s.exited) return;
+      if (!msg || typeof msg !== 'object' || s.exited) return;
       if (msg.t === 'i' && typeof msg.d === 'string') {
         s.busySince = null; // typing is not "work"
         s.pty.write(msg.d);
@@ -644,10 +644,16 @@ export function createPadServer({
         if (!res.headersSent) send(res, 500, { error: String(e.message || e) });
       });
     });
-    httpServer.on('clientError', (_e, socket) => { try { socket.destroy(); } catch {} });
+    httpServer.on('clientError', (_e, socket) => {
+      try { if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); else socket.destroy(); } catch {}
+    });
     wss = new WebSocketServer({ noServer: true, maxPayload: MAX_INPUT });
     httpServer.on('upgrade', (req, socket, head) => {
-      const url = new URL(req.url, 'http://localhost');
+      let url;
+      try { url = new URL(req.url, 'http://localhost'); } catch {
+        socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+        return socket.destroy();
+      }
       const device = currentDevice(req);
       if (!device && auth.isBlocked(ipOf(req), req.socket.remoteAddress)) {
         socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
