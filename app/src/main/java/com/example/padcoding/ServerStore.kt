@@ -99,7 +99,10 @@ object ServerStore {
     /** True for addresses where plain http is acceptable: this device, the home network, Tailscale. */
     fun isPrivateHost(rawHost: String): Boolean {
         val host = rawHost.trim().removePrefix("[").removeSuffix("]").lowercase()
-            .let { if (!it.contains(':') && it.endsWith(".") && !it.endsWith("..")) it.dropLast(1) else it } // "pc.local." is "pc.local"
+            .let { h -> // "pc.local." is "pc.local": one trailing dot, and only where the name is private anyway (never "ai." -> "ai")
+                val bare = h.dropLast(1)
+                if (!h.contains(':') && h.endsWith(".") && !h.endsWith("..") && (bare == "localhost" || PRIVATE_SUFFIXES.any { bare.endsWith(it) })) bare else h
+            }
         if (host.isEmpty() || host.contains('%')) return false // (a zone id such as fe80::1%wlan0 does not work in a URL anyway)
         if (host == "localhost") return true
         // IPv4 written as an IPv6 address (::ffff:192.168.0.5 or ::ffff:c0a8:5): judge the IPv4 part
