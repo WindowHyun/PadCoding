@@ -320,7 +320,7 @@ function setStatus(cls) { $('#term-status').className = `dot ${cls}`; }
 
 // The server accepts messages up to 256 KB, so a big paste goes out in pieces (never splitting a surrogate pair).
 function sendRaw(data) {
-  if (!ws || ws.readyState !== 1) return;
+  if (!ws || ws.readyState !== 1) return false;
   const MAX = 32 * 1024;
   for (let i = 0; i < data.length;) {
     let end = Math.min(data.length, i + MAX);
@@ -331,6 +331,7 @@ function sendRaw(data) {
     ws.send(JSON.stringify({ t: 'i', d: data.slice(i, end) }));
     i = end;
   }
+  return true;
 }
 
 function sendSize() {
@@ -487,11 +488,10 @@ function sendCompose() {
   const ta = $('#compose-text');
   const text = ta.value.replace(/\r\n/g, '\n');
   if (!text) { sendRaw('\r'); return; }
-  if (text.includes('\n') && term.modes.bracketedPasteMode) {
-    sendRaw(`\x1b[200~${text}\x1b[201~`);
-  } else {
-    sendRaw(text.replace(/\n/g, '\r'));
-  }
+  const sent = text.includes('\n') && term.modes.bracketedPasteMode
+    ? sendRaw(`\x1b[200~${text}\x1b[201~`)
+    : sendRaw(text.replace(/\n/g, '\r'));
+  if (!sent) { toast('연결이 끊겨 있어요. 입력한 글은 그대로 두었습니다. 연결되면 다시 보내세요.'); return; } // never throw a typed prompt away
   // Enter goes separately so the app treats it as "submit", not part of a paste.
   setTimeout(() => sendRaw('\r'), 60);
   ta.value = '';

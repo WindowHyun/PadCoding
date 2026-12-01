@@ -99,7 +99,7 @@ function render() {
   if (!s.devices.length) list.append(el('p', { className: 'note', textContent: '아직 로그인한 기기가 없습니다.' }));
   for (const d of s.devices) {
     const btn = el('button', { className: 'ghost', textContent: '해제' });
-    btn.onclick = async () => { try { await window.pad.revokeDevice(d.id); toast(`${d.name} 접속을 해제했습니다`); } catch (e) { toast(`해제하지 못했습니다: ${failMsg(e)}`); } };
+    btn.onclick = async () => { try { toast((await window.pad.revokeDevice(d.id)) ? `${d.name} 접속을 해제했습니다` : '이미 해제된 기기입니다'); refresh(); } catch (e) { toast(`해제하지 못했습니다: ${failMsg(e)}`); } };
     list.append(el('div', { className: 'device' },
       el('div', { className: 'info' },
         el('div', {}, d.name, ...(d.mfa ? [el('span', { className: 'tag', textContent: '인터넷' })] : [])),
@@ -117,9 +117,13 @@ function render() {
   $('#sleep-note').textContent = `세션이 일하는 동안 PC가 잠들어 연결이 끊기지 않게 합니다.${s.settings.sleepBlocked ? ' (지금 절전을 막고 있습니다)' : ''}`;
 }
 
+let refreshSeq = 0;
 async function refresh() {
+  const mine = ++refreshSeq;
   try {
-    state = await window.pad.state();
+    const next = await window.pad.state();
+    if (mine !== refreshSeq) return; // a newer refresh was started: do not let this older answer overwrite it
+    state = next;
     render();
   } catch (e) {
     toast('상태를 불러오지 못했습니다. 잠시 뒤 다시 시도합니다.');
@@ -130,13 +134,14 @@ async function refresh() {
 $('#show-token').onclick = () => { tokenShown = !tokenShown; render(); };
 $('#copy-token').onclick = async () => { if (!state) return; await window.pad.copy(state.token); toast('토큰을 복사했습니다. 30초 뒤 클립보드에서 지워집니다'); };
 $('#show-secret').onclick = () => { secretShown = !secretShown; render(); };
-$('#internet-on').onchange = (e) => window.pad.setInternet(e.target.checked);
-$('#install-cf').onclick = () => window.pad.installCloudflared();
+const guarded = (fn) => async (e) => { try { await fn(e); } catch (err) { toast(failMsg(err)); refresh(); } };
+$('#internet-on').onchange = guarded((e) => window.pad.setInternet(e.target.checked));
+$('#install-cf').onclick = guarded(() => window.pad.installCloudflared());
 const failMsg = (e) => String(e && e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 $('#reset-totp').onclick = async () => { try { if (await window.pad.resetTotp()) toast('인증 앱에 새 QR을 등록하세요'); } catch (e) { toast(`다시 설정하지 못했습니다: ${failMsg(e)}`); } };
 $('#rotate').onclick = async () => { try { if (await window.pad.rotateToken()) toast('토큰을 재발급했습니다. 앱에서 QR을 다시 찍으세요'); } catch (e) { toast(`재발급하지 못했습니다: ${failMsg(e)}`); } };
-$('#auto-start').onchange = (e) => window.pad.setAutoStart(e.target.checked);
-$('#prevent-sleep').onchange = (e) => window.pad.setPreventSleep(e.target.checked);
+$('#auto-start').onchange = guarded((e) => window.pad.setAutoStart(e.target.checked));
+$('#prevent-sleep').onchange = guarded((e) => window.pad.setPreventSleep(e.target.checked));
 $('#reset-tunnel').onclick = async () => {
   try {
     await window.pad.saveTunnel({ reset: true });

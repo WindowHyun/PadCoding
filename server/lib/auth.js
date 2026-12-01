@@ -204,7 +204,7 @@ export class Auth extends EventEmitter {
     if (now - device.lastSeen < 60 * 1000 && device.lastIp === ip) return;
     device.lastSeen = now;
     device.lastIp = ip;
-    this.#save('devices.json', this.devices);
+    try { this.#save('devices.json', this.devices); } catch {} // kept in memory; saved again on the next change
   }
 
   /** An open connection keeps its device "in use", so an attached tablet is never expired mid-session. */
@@ -212,7 +212,7 @@ export class Auth extends EventEmitter {
     const d = this.devices.find((x) => x.id === id);
     if (!d || Date.now() - d.lastSeen < 10 * 60 * 1000) return; // far below the idle limit, so a rare write is enough
     d.lastSeen = Date.now();
-    this.#save('devices.json', this.devices);
+    try { this.#save('devices.json', this.devices); } catch {}
   }
 
   hasDevice(id) {

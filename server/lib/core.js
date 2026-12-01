@@ -133,13 +133,20 @@ function send(res, status, body, type = 'application/json; charset=utf-8', extra
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 
-function readBody(req, limit = 1e5) {
+function readBody(req, limit = 1e5, res = null) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on('data', (c) => {
       size += c.length;
-      if (size > limit) { reject(new Error('too large')); req.destroy(); return; }
+      if (size > limit) {
+        // Answer first and cut the connection after the answer went out, so the client reads the error.
+        if (res) { res.setHeader('Connection', 'close'); res.once('finish', () => req.destroy()); } else req.destroy();
+        req.removeAllListeners('data');
+        req.resume();
+        reject(new Error('too large'));
+        return;
+      }
       chunks.push(c);
     });
     // decoded once at the end: a multi-byte character (a Korean folder name) may be split across chunks
@@ -186,6 +193,8 @@ export function createPadServer({
   const ipOf = (req) => clientIp(req, tunnel);
   const peerOf = (req) => req.socket.remoteAddress;
   let lastCrossLog = 0; // the refusal is logged at most once a minute
+  // One cookie name per port: two PadCoding servers on one host (browsers share cookies across ports) never clear each other's login.
+  const SID = `pc_sid_${port}`;
   const renewed = new Map(); // device id -> when its cookie was last renewed
   const sessions = new Map();
   const eventClients = new Set(); // SSE responses
@@ -302,9 +311,13 @@ export function createPadServer({
       const msg = JSON.stringify({ t: 'o', d: data });
       for (const ws of s.clients) if (ws.readyState === 1) ws.send(msg);
 
-      // Explicit terminal notifications: OSC 9 / OSC 777, or a bare bell.
+      // Explicit terminal notifications: OSC 9 / OSC 777, or a bare bell. A sequence cut in two by the read
+      // boundary is put back together first (and its terminating BEL is not a bell of its own).
+      const text0 = (s.oscTail || '') + data;
+      const open = text0.match(/\x1b\](?:[^\x07\x1b]|\x1b(?!\\))*$/);
+      s.oscTail = open && open[0].length < 1024 ? open[0] : '';
       let notified = false;
-      for (const m of data.matchAll(/\x1b\](9|777;notify);([^\x07\x1b]*)(?:\x07|\x1b\\)/g)) {
+      for (const m of text0.matchAll(/\x1b\](9|777;notify);([^\x07\x1b]*)(?:\x07|\x1b\\)/g)) {
         // OSC 9;<number>;... are ConEmu/Windows Terminal commands (progress "9;4;1;50", current folder "9;9;C:\\proj" on every
         // prompt ...), not messages for a person. Free text is.
 
@@ -316,7 +329,7 @@ export function createPadServer({
         notified = true;
         break;
       }
-      if (!notified && data.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').includes('\x07')) {
+      if (!notified && text0.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\].*$/s, '').includes('\x07')) {
         notify(s, s.kind === 'shell' ? '터미널에서 알림이 왔어요' : 'Claude Code가 확인을 기다리고 있어요');
       }
     });
@@ -411,10 +424,10 @@ export function createPadServer({
   // ---------- auth glue ----------
   /** The signed-in device for this request, or null. Internet requests need a 2FA device. */
   function currentDevice(req) {
-    const d = auth.findDevice(parseCookies(req).pc_sid);
+    const d = auth.findDevice(parseCookies(req)[SID]);
     if (!d) return null;
     if (external(req) && !d.mfa) return null;
-    auth.touch(d, ipOf(req));
+    try { auth.touch(d, ipOf(req)); } catch {} // a full disk must not stop a signed-in device from working
     return d;
   }
 
@@ -452,7 +465,7 @@ export function createPadServer({
 
   function sessionCookie(req, value, maxAgeDays) {
     const secure = isHttps(req) ? '; Secure' : '';
-    return `pc_sid=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeDays * 86400}${secure}`;
+    return `${SID}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeDays * 86400}${secure}`;
   }
 
   /** Signed-in devices get a fresh cookie about once a day, so "unused for N days" is what ends a login. */
@@ -461,10 +474,10 @@ export function createPadServer({
     const now = Date.now();
     if (now - (renewed.get(device.id) || 0) < 24 * 60 * 60 * 1000) return null;
     renewed.set(device.id, now);
-    return sessionCookie(req, parseCookies(req).pc_sid, device.mfa ? COOKIE_DAYS.internet : COOKIE_DAYS.home);
+    return sessionCookie(req, parseCookies(req)[SID], device.mfa ? COOKIE_DAYS.internet : COOKIE_DAYS.home);
   }
 
-  const clearCookies = ['pc_sid=; Path=/; Max-Age=0', 'pc_token=; Path=/; Max-Age=0'];
+  const clearCookies = [`${SID}=; Path=/; Max-Age=0`, 'pc_token=; Path=/; Max-Age=0'];
 
   /** Token (+ OTP from the internet) -> new device session. */
   function tryLogin(req, res, { token, otp }) {
@@ -518,7 +531,7 @@ export function createPadServer({
     // The authenticator code is only taken from the form, so it never ends up in a URL.
     if (url.pathname === '/login' && req.method === 'POST') {
       let body;
-      try { body = await readBody(req, 4096); } catch { return send(res, 413, { error: '요청이 너무 큽니다' }); }
+      try { body = await readBody(req, 4096, res); } catch { return send(res, 413, { error: '요청이 너무 큽니다' }); }
       const form = new URLSearchParams(body);
       return tryLogin(req, res, { token: form.get('token') || '', otp: form.get('otp') || '' });
     }
@@ -538,7 +551,7 @@ export function createPadServer({
       // Only a cookie that is really invalid is cleared. A valid home-network cookie that is refused just
       // because this request looks like internet traffic must survive for when it is used at home again.
       const c = parseCookies(req);
-      const stale = (c.pc_sid && !auth.findDevice(c.pc_sid)) || c.pc_token ? { 'Set-Cookie': clearCookies } : {};
+      const stale = (c[SID] && !auth.findDevice(c[SID])) || c.pc_token ? { 'Set-Cookie': clearCookies } : {};
       if (url.pathname === '/') {
         return send(res, 401, loginPage({ needOtp: external(req) }), 'text/html; charset=utf-8', stale);
       }
@@ -547,7 +560,9 @@ export function createPadServer({
 
     if (req.method === 'GET' && STATIC[url.pathname]) {
       const [file, type] = STATIC[url.pathname];
-      return send(res, 200, fs.readFileSync(path.join(ROOT, file)), type);
+      let body;
+      try { body = fs.readFileSync(path.join(ROOT, file)); } catch { return send(res, 500, { error: '화면 파일을 읽을 수 없습니다. 설치가 온전한지 확인하세요.' }); } // no file paths in the answer
+      return send(res, 200, body, type);
     }
 
     if (url.pathname === '/api/info' && req.method === 'GET') {
@@ -567,7 +582,7 @@ export function createPadServer({
     if (url.pathname === '/api/sessions' && req.method === 'POST') {
       if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'JSON으로 보내야 합니다' });
       try {
-        const s = createSession(JSON.parse((await readBody(req)) || '{}'));
+        const s = createSession(JSON.parse((await readBody(req, 1e5, res)) || '{}'));
         audit('session', `${device?.name || 'script'} ${s.kind} ${s.cwd}`);
         return send(res, 200, sessionInfo(s));
       } catch (e) { return send(res, 400, { error: e.message }); }
@@ -614,7 +629,7 @@ export function createPadServer({
   timers.push(setInterval(() => {
     for (const res of eventClients) {
       res.write(': ping\n\n');
-      if (res.deviceId) auth.keepAlive(res.deviceId);
+      if (res.deviceId) try { auth.keepAlive(res.deviceId); } catch {}
     }
   }, 25000));
 
@@ -664,7 +679,7 @@ export function createPadServer({
     if (!wss) return;
     for (const ws of wss.clients) {
       if (ws.deviceId && !auth.hasDevice(ws.deviceId)) { ws.terminate(); continue; }
-      if (ws.deviceId) auth.keepAlive(ws.deviceId);
+      if (ws.deviceId) try { auth.keepAlive(ws.deviceId); } catch {}
       if (!ws.isAlive) { ws.terminate(); continue; }
       ws.isAlive = false;
       ws.ping();
