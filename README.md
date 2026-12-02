@@ -168,3 +168,23 @@ bash server/setup-termux.sh && ~/padcoding-start.sh
 | `PADCODING_TUNNEL_TOKEN` | 없음 | 고정 주소 터널 토큰 (설정하면 터널이 자동으로 켜짐) |
 | `PADCODING_PUBLIC_URL` | 없음 | 고정 주소 (콘솔에 접속 주소로 표시) |
 | `PADCODING_CLOUDFLARED` | 자동 탐색 | cloudflared 실행 파일 경로 |
+
+---
+
+## APK 빌드 (GitHub Actions)
+
+`.github/workflows/android-apk.yml`이 APK를 만듭니다.
+
+- **언제**: `main`에 앱 코드가 푸시될 때, `v1.0.0` 같은 태그를 푸시할 때, 또는 Actions 탭 → **Build Android APK** → **Run workflow**(브랜치 선택 가능)
+- **결과**: 실행 화면 아래쪽 **Artifacts**의 `PadCoding-apk`(30일 보관). 태그로 실행하면 GitHub Release에도 붙습니다.
+- **debug APK**는 항상 만들어집니다. 바로 설치할 수 있지만 디버그 키로 서명됩니다.
+- **서명된 release APK**는 아래 저장소 시크릿을 등록하면 함께 만들어집니다 (Settings → Secrets and variables → Actions).
+
+  | 시크릿 | 값 |
+  |---|---|
+  | `ANDROID_KEYSTORE_BASE64` | `base64 -w0 release.jks` 결과 |
+  | `ANDROID_KEYSTORE_PASSWORD` | 키스토어 비밀번호 |
+  | `ANDROID_KEY_ALIAS` | 키 별칭 |
+  | `ANDROID_KEY_PASSWORD` | 키 비밀번호 |
+
+  release APK를 한 번 설치한 뒤에는 항상 같은 키스토어로 서명해야 업데이트 설치가 됩니다.
