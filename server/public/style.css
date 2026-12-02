@@ -128,3 +128,58 @@ button.accent { color: var(--accent); }
 .ask { background: var(--panel, #1e1e24); color: var(--text, #ecebe8); border-radius: 12px; padding: 18px; max-width: 420px; width: 100%; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
 .ask p { margin: 0 0 16px; line-height: 1.5; }
 .ask-buttons { display: flex; gap: 10px; justify-content: flex-end; }
+
+/* ---------- Phone layout ----------
+   The base styles above were tuned on a tablet. Below 600px (a phone in portrait) the grids
+   collapse to one column and the launch/compose/key rows are re-laid out; below 500px of height
+   (a phone in landscape, or any phone with the keyboard open) the chrome around the terminal shrinks. */
+@media (max-width: 600px) {
+  .scroll { padding: 4px 14px 20px; }
+  h2 { margin: 14px 0 8px; }
+
+  /* #devices has its own 460px minimum above, which overflows a 360px screen. */
+  /* minmax(0, …): a plain 1fr grows to the min-content of the one-line (nowrap) subtitles and pushes the cards off-screen. */
+  .list, .dirs, #devices { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .card { padding: 12px 14px; gap: 10px; }
+
+  #host { display: none; }
+  .bar { padding-left: 12px; padding-right: 12px; gap: 8px; }
+  .bar button { padding: 0 12px; }
+  .bar.compact button { padding: 0 10px; }
+  #term-back { min-width: 0; }
+
+  .path-row input { font-size: 14px; }
+  .chips { gap: 6px; }
+
+  /* Folder picker footer: the main action on its own full-width row, the other two share the next one. */
+  .launch { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 12px; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+  .launch-path { flex: none; }
+  .launch-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .launch-buttons .primary { grid-column: 1 / -1; order: -1; }
+
+  #term-wrap { padding: 4px 2px 0 4px; }
+
+  /* 13 keys do not fit in one row, so the row scrolls; the compose button is moved to the front
+     so the key a phone user needs most (Korean input) is not hidden off-screen. */
+  .keys { gap: 4px; padding: 5px 6px; padding-bottom: max(5px, env(safe-area-inset-bottom)); }
+  .keys button { min-width: 44px; min-height: 40px; padding: 0 8px; font-size: 14px; }
+  .keys button[data-key="compose"] { order: -1; }
+
+  #compose { padding: 6px; }
+  #compose textarea { height: 60px; min-height: 0; padding: 8px 10px; font-size: 16px; }
+  .compose-actions { gap: 4px; }
+  .compose-actions button { min-height: 36px; padding: 0 12px; }
+
+  #toast { bottom: 70px; max-width: calc(100vw - 24px); }
+  .ask { padding: 16px; }
+}
+
+@media (max-height: 500px) {
+  #term-view > .bar { padding-top: 3px; padding-bottom: 3px; }
+  #term-view > .bar button { min-height: 32px; font-size: 14px; }
+  #term-banner { padding: 4px 10px; font-size: 13px; }
+  #term-banner button { min-height: 28px; }
+  .keys button { min-height: 34px; }
+  #compose textarea { height: 44px; }
+  .compose-actions { flex-direction: row; }
+}

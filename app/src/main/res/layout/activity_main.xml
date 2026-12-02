@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Phone layout (smallest width < 600dp). The tablet version lives in layout-sw600dp/ and keeps
+     everything on one header row; here the three buttons would not fit beside the title, so the
+     main action (QR) gets its own full-width row and the other two share the next one.
+     Keep the view ids identical in both files: MainActivity uses them. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -10,15 +15,14 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/panel"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="20dp"
-        android:paddingVertical="12dp">
+        android:orientation="vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="12dp">
 
         <TextView
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
             android:text="@string/app_name"
             android:textColor="@color/text"
             android:textSize="20sp"
@@ -26,47 +30,65 @@
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_scan"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
+            android:layout_marginTop="10dp"
+            android:minHeight="48dp"
             android:text="@string/scan_qr"
             android:textAllCaps="false" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_local"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
-            android:text="@string/add_local"
-            android:textAllCaps="false"
-            android:textColor="@color/text"
-            app:strokeColor="@color/line"
-            xmlns:app="http://schemas.android.com/apk/res-auto" />
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_add"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/add_server"
-            android:textAllCaps="false" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_add"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:minHeight="48dp"
+                android:paddingHorizontal="8dp"
+                android:text="@string/add_server"
+                android:textAllCaps="false"
+                android:textColor="@color/text"
+                android:textSize="13sp"
+                app:strokeColor="@color/line" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_local"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:minHeight="48dp"
+                android:paddingHorizontal="8dp"
+                android:text="@string/add_local"
+                android:textAllCaps="false"
+                android:textColor="@color/text"
+                android:textSize="13sp"
+                app:strokeColor="@color/line" />
+        </LinearLayout>
     </LinearLayout>
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingHorizontal="20dp"
-        android:paddingTop="16dp"
-        android:paddingBottom="8dp"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="6dp"
         android:text="@string/servers_help"
         android:textColor="@color/muted"
-        android:textSize="14sp" />
+        android:textSize="13sp" />
 
     <TextView
         android:id="@+id/empty"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:padding="20dp"
+        android:padding="16dp"
         android:text="@string/empty_servers"
         android:textColor="@color/muted"
         android:visibility="gone" />
@@ -78,7 +100,7 @@
         android:layout_weight="1"
         android:clipToPadding="false"
         android:divider="@android:color/transparent"
-        android:dividerHeight="10dp"
-        android:paddingHorizontal="16dp"
+        android:dividerHeight="8dp"
+        android:paddingHorizontal="12dp"
         android:paddingVertical="8dp" />
 </LinearLayout>
