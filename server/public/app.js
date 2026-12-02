@@ -311,11 +311,15 @@ function openLink(uri) {
 const FALLBACK_FONTS = '"JetBrains Mono", "D2Coding", "Cascadia Mono", Menlo, Consolas, "Noto Sans Mono CJK KR", monospace';
 const TERM_FONTS = `"PadCoding Mono", ${FALLBACK_FONTS}`;
 
+// A phone fits ~40 columns at the tablet's 15px, too few for Claude Code's boxes and diffs;
+// 13px gives ~46. A size the user picked with A−/A+ always wins.
+const DEFAULT_FONT_SIZE = Math.min(screen.width, screen.height) < 600 ? 13 : 15;
+
 const term = new Terminal({
   // OSC 8 hyperlinks, e.g. Claude Code's login link whose visible text is shortened.
   linkHandler: { activate: (_event, uri) => openLink(uri), allowNonHttpProtocols: false },
   fontFamily: FALLBACK_FONTS, // switched to the bundled font once it has loaded (see below)
-  fontSize: Number(store.get('fontSize')) || 15,
+  fontSize: Number(store.get('fontSize')) || DEFAULT_FONT_SIZE,
   cursorBlink: true,
   scrollback: 5000,
   allowProposedApi: true,
