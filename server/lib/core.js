@@ -143,9 +143,18 @@ function readBody(req, limit = 1e5, res = null) {
     req.on('data', (c) => {
       size += c.length;
       if (size > limit) {
-        // Answer first and cut the connection after the answer went out, so the client reads the error.
-        if (res) { res.setHeader('Connection', 'close'); res.once('finish', () => req.destroy()); } else req.destroy();
         req.removeAllListeners('data');
+        if (!res) { req.destroy(); reject(new Error('too large')); return; }
+        // Answer first, and keep reading (and dropping) what the client is still sending for a moment: cutting the
+        // connection while it uploads makes it see a reset instead of the error. A client that keeps sending past
+        // that is cut off.
+        res.setHeader('Connection', 'close');
+        let drained = 0;
+        const cut = setTimeout(() => req.destroy(), 2000);
+        cut.unref();
+        req.on('data', (d) => { drained += d.length; if (drained > 4 * 1024 * 1024) req.destroy(); });
+        req.once('end', () => clearTimeout(cut));
+        req.once('close', () => clearTimeout(cut));
         req.resume();
         reject(new Error('too large'));
         return;
@@ -388,7 +397,8 @@ export function createPadServer({
   });
 
   function killSession(s) {
-    try { s.pty.kill(); } catch {}
+    // A shell that already ended has nothing to kill (on Windows, node-pty would print an AttachConsole error).
+    if (!s.exited) try { s.pty.kill(); } catch {}
     for (const ws of s.clients) try { ws.close(4000, 'session closed'); } catch {}
     sessions.delete(s.id);
     broadcastEvent('sessions', {});
@@ -747,7 +757,7 @@ export function createPadServer({
     tunnel.stop();
     dropConnections(() => true);
     for (const t of timers) clearInterval(t);
-    for (const s of sessions.values()) try { s.pty.kill(); } catch {}
+    for (const s of sessions.values()) if (!s.exited) try { s.pty.kill(); } catch {}
     for (const res of eventClients) try { res.end(); } catch {}
     auth.close();
     httpServer?.close();
