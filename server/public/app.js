@@ -330,6 +330,36 @@ term.loadAddon(fit);
 // Plain-text URLs in the terminal can be tapped too.
 term.loadAddon(new WebLinksAddon.WebLinksAddon((_event, uri) => openLink(uri)));
 term.open($('#term'));
+// Full-screen apps such as Claude Code's chat use the alternate screen and/or mouse reporting: there is no
+// scrollback for xterm's own touch scrolling to move, and the app scrolls only on mouse-wheel input. Turn a
+// vertical swipe into wheel events there (xterm then sends wheel reports, or arrow keys, to the app).
+// In the normal buffer xterm's native touch scrolling is left alone.
+{
+  const host = $('#term');
+  let lastY = null, acc = 0;
+  const appScrolls = () => term.buffer.active.type === 'alternate' || term.modes.mouseTrackingMode !== 'none';
+  host.addEventListener('touchstart', (e) => {
+    lastY = e.touches.length === 1 ? e.touches[0].clientY : null;
+    acc = 0;
+  }, { passive: true, capture: true });
+  host.addEventListener('touchmove', (e) => {
+    if (lastY === null || e.touches.length !== 1 || !appScrolls()) return;
+    const t = e.touches[0];
+    const screen = host.querySelector('.xterm-screen');
+    const cell = screen ? screen.clientHeight / term.rows : 20;
+    acc += lastY - t.clientY;
+    lastY = t.clientY;
+    const lines = Math.trunc(acc / cell);
+    if (lines) {
+      acc -= lines * cell;
+      screen.dispatchEvent(new WheelEvent('wheel', {
+        deltaY: lines, deltaMode: 1, clientX: t.clientX, clientY: t.clientY, bubbles: true, cancelable: true,
+      }));
+    }
+    e.preventDefault();
+    e.stopPropagation();
+  }, { passive: false, capture: true });
+}
 // xterm measures the cell size when the font option changes, so switch only once the font is really there.
 Promise.all([document.fonts.load('16px "PadCoding Mono"'), document.fonts.load('bold 16px "PadCoding Mono"')])
   .then(([regular]) => { if (regular.length) { term.options.fontFamily = TERM_FONTS; refit(); } })
